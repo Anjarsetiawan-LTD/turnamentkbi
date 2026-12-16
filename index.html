@@ -468,7 +468,7 @@
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-700/60 pb-4">
             <div>
               <h3 class="text-lg font-extrabold text-white">Konfigurasi Database Supabase</h3>
-              <p class="text-xs text-slate-400 mt-0.5">Kelola Project URL dan Anon Public Key Supabase Anda untuk sinkronisasi jadwal & skor turnamen secara real-time.</p>
+              <p class="text-xs text-slate-400 mt-0.5">Nilai bawaan sudah terpasang di kode bila diisi, atau timpa URL/Key untuk perangkat ini.</p>
             </div>
           </div>
 
@@ -486,7 +486,7 @@
                 Hubungkan & Simpan Konfigurasi Supabase
               </button>
               <button type="button" onclick="disconnectSupabaseConfig()" class="px-4 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-semibold text-xs transition">
-                Putuskan (Gunakan Local)
+                Putuskan Override Lokal
               </button>
             </div>
           </form>
@@ -712,13 +712,13 @@
   <!-- Toast Container -->
   <div id="toast-container" class="fixed top-20 right-4 z-50 space-y-2 pointer-events-none"></div>
 
-  <!-- =================================================================== -->
-  <!-- APPLICATION JAVASCRIPT (GITHUB + VERCEL + SUPABASE) -->
-  <!-- =================================================================== -->
   <script>
     // =========================================================================
-    // 1. CONSTANTS, SQL SCHEMA & STATE
+    // 1. KONFIGURASI BAWAAN SUPABASE (ISI INI AGAR SEMUA DEVICE OTOMATIS KONEK)
     // =========================================================================
+    const DEFAULT_SUPABASE_URL = 'https://elufgkzecarmlfivmohn.supabase.co'; // contoh: 'https://abcdefg.supabase.co'
+    const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_T-SUXQyTKT9R6ULal8IBhA_0biJ-7Nq'; // contoh: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...'
+
     const TEAM_COLORS = [
       '#10B981', '#F59E0B', '#3B82F6', '#EF4444',
       '#8B5CF6', '#EC4899', '#14B8A6', '#F97316'
@@ -764,6 +764,24 @@ create table if not exists public.kbi_incidents (
   minute int not null default 1,
   note text default ''
 );
+
+-- Aktifkan akses penuh untuk anon key (sesuaikan jika memakai auth khusus)
+alter table public.kbi_users enable row level security;
+alter table public.kbi_teams enable row level security;
+alter table public.kbi_matches enable row level security;
+alter table public.kbi_incidents enable row level security;
+
+drop policy if exists "allow_all_kbi_users" on public.kbi_users;
+create policy "allow_all_kbi_users" on public.kbi_users for all using (true) with check (true);
+
+drop policy if exists "allow_all_kbi_teams" on public.kbi_teams;
+create policy "allow_all_kbi_teams" on public.kbi_teams for all using (true) with check (true);
+
+drop policy if exists "allow_all_kbi_matches" on public.kbi_matches;
+create policy "allow_all_kbi_matches" on public.kbi_matches for all using (true) with check (true);
+
+drop policy if exists "allow_all_kbi_incidents" on public.kbi_incidents;
+create policy "allow_all_kbi_incidents" on public.kbi_incidents for all using (true) with check (true);
 `.trim();
 
     const LOCAL_STORAGE_KEY = 'kbi_cup_2026_state_v1';
@@ -847,9 +865,17 @@ create table if not exists public.kbi_incidents (
       }
     }
 
+    function getActiveSupabaseCredentials() {
+      const customUrl = (localStorage.getItem('kbi_sb_url') || '').trim();
+      const customKey = (localStorage.getItem('kbi_sb_key') || '').trim();
+      return {
+        url: customUrl || DEFAULT_SUPABASE_URL.trim(),
+        key: customKey || DEFAULT_SUPABASE_ANON_KEY.trim()
+      };
+    }
+
     function initSupabaseClient() {
-      const url = (localStorage.getItem('kbi_sb_url') || '').trim();
-      const key = (localStorage.getItem('kbi_sb_key') || '').trim();
+      const { url, key } = getActiveSupabaseCredentials();
 
       const urlInput = document.getElementById('cfg-sb-url');
       const keyInput = document.getElementById('cfg-sb-key');
@@ -969,10 +995,10 @@ create table if not exists public.kbi_incidents (
 
       loadFromLocalFallback();
       restoreAdminSession();
-      initSupabaseClient();
+      const connected = initSupabaseClient();
       switchTab('matches');
 
-      if (supabaseClient) {
+      if (connected) {
         await fetchFromSupabase();
       }
     });
@@ -996,14 +1022,17 @@ create table if not exists public.kbi_incidents (
       }
     }
 
-    function disconnectSupabaseConfig() {
+    async function disconnectSupabaseConfig() {
       localStorage.removeItem('kbi_sb_url');
       localStorage.removeItem('kbi_sb_key');
-      document.getElementById('cfg-sb-url').value = '';
-      document.getElementById('cfg-sb-key').value = '';
-      initSupabaseClient();
-      loadFromLocalFallback();
-      showToast('Koneksi Supabase diputus, beralih ke mode lokal.', 'info');
+      if (initSupabaseClient()) {
+        await fetchFromSupabase();
+        showToast('Override lokal dihapus, kembali ke konfigurasi bawaan.', 'info');
+      } else {
+        loadFromLocalFallback();
+        renderEverything();
+        showToast('Koneksi Supabase diputus, beralih ke mode lokal.', 'info');
+      }
     }
 
     function copySupabaseSQL() {
