@@ -1,0 +1,3304 @@
+<!DOCTYPE html>
+<html lang="id" class="dark"><head><script data-bard-client-injected="true">
+  document.addEventListener('input', (event) => {
+    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
+      const clonedDoc = document.cloneNode(true);
+      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
+      injectedScripts.forEach(el => el.remove());
+      window.parent.postMessage({
+        type: 'inlineEdit',
+        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
+      }, '*');
+    }
+  });
+</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const SCROLL_KEYS = new Set([
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
+  ]);
+  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
+
+  function isTextEntryTarget(target) {
+    if (!target) return false;
+    const tagName = target.tagName;
+    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
+        tagName === 'SELECT' || target.isContentEditable === true;
+  }
+
+  // An element absorbs the key only if it both overflows on the axis being
+  // scrolled and is configured to scroll on that axis. The cheap dimension
+  // test runs first because getComputedStyle forces a style recalc, and this
+  // runs on every keypress. Each axis is read from its own longhand: the
+  // 'overflow' shorthand serializes as two values when the axes differ, which
+  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
+  function canScroll(node, horizontal) {
+    const overflows = horizontal ? node.scrollWidth > node.clientWidth
+                                 : node.scrollHeight > node.clientHeight;
+    if (!overflows) return false;
+    const style = window.getComputedStyle(node);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    return overflow === 'auto' || overflow === 'scroll';
+  }
+
+  // Walks up from the event target so nested scrollers keep their behavior.
+  // <body> is included because pages that pin the root height make it the
+  // scroll container.
+  function hasScrollableAncestor(target, horizontal) {
+    let node = target;
+    while (node && node !== document.documentElement) {
+      if (canScroll(node, horizontal)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function rootCanScroll(horizontal) {
+    const scroller = document.scrollingElement || document.documentElement;
+    if (!scroller) return false;
+    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
+    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
+                      : scroller.scrollHeight > window.innerHeight + 1;
+  }
+
+  window.addEventListener('keydown', function(event) {
+    if (!SCROLL_KEYS.has(event.key)) return;
+    if (event.defaultPrevented) return;
+    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
+    // reserved for shortcuts, so none of them are scroll intent.
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+
+    const target = event.target;
+    if (isTextEntryTarget(target)) return;
+
+    // Anything that can still absorb the scroll gets to keep it.
+    const horizontal = HORIZONTAL_KEYS.has(event.key);
+    if (rootCanScroll(horizontal)) return;
+    if (hasScrollableAncestor(target, horizontal)) return;
+
+    event.preventDefault();
+  }, {capture: true, passive: false});
+})();</script><script data-bard-client-injected="true">
+let realOriginalGetUserMedia = null;
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+}
+
+(function() {
+  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
+    try {
+      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
+        get: function() {
+          return undefined; // Or throw an error
+        },
+        configurable: false
+      });
+    } catch (error) {
+      console.error("Error defining prototype getter:", error);
+    }
+  }
+})();
+
+(function() {
+  const pendingMediaResolvers = {};
+  let nextMediaPromiseId = 0;
+
+  function requestMediaPermissions(constraints) {
+    const mediaPromiseId = nextMediaPromiseId++;
+    const promise = new Promise((resolve, reject) => {
+      pendingMediaResolvers[mediaPromiseId] = (granted) => {
+        delete pendingMediaResolvers[mediaPromiseId];
+        resolve(granted);
+      };
+    });
+
+    window.parent.postMessage({
+      type: 'requestMediaPermission',
+      constraints: constraints,
+      promiseId: mediaPromiseId,
+    }, '*');
+
+    return promise;
+  }
+
+  let originalGetUserMedia = realOriginalGetUserMedia;
+
+  function interceptGetUserMedia() {
+    if (navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: function(constraints) {
+          return requestMediaPermissions(constraints).then((granted) => {
+            if (granted) {
+              if (originalGetUserMedia) {
+                return originalGetUserMedia(constraints);
+              } else {
+                throw new Error("Original getUserMedia not available.");
+              }
+            } else {
+              throw new DOMException('Permission denied', 'NotAllowedError');
+            }
+          });
+        },
+        writable: false,
+        configurable: false
+      });
+    }
+  }
+
+  interceptGetUserMedia();
+
+  const observer = new MutationObserver(function(mutationsList, observer) {
+    for (const mutation of mutationsList) {
+      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'childList' && mutation.addedNodes) {
+        mutation.addedNodes.forEach(node => {
+          if (node === navigator.mediaDevices) {
+            interceptGetUserMedia();
+          }
+        });
+      }
+    }
+  });
+
+  function interceptSpeechRecognition() {
+    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
+      return;
+    }
+
+    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    const SpeechRecognitionWrapper = function(...args) {
+      const recognizer = new OriginalSpeechRecognition(...args);
+      const originalStart = recognizer.start.bind(recognizer);
+
+      recognizer.start = function() {
+        requestMediaPermissions({ audio: true }).then(granted => {
+          if (granted) {
+            originalStart();
+          } else {
+            const errorEvent = new SpeechRecognitionErrorEvent('error');
+            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
+            recognizer.dispatchEvent(errorEvent);
+          }
+        });
+      };
+
+      return recognizer;
+    };
+
+    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
+    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
+
+    if (window.SpeechRecognition) {
+      window.SpeechRecognition = SpeechRecognitionWrapper;
+    }
+    if (window.webkitSpeechRecognition) {
+      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
+    }
+  }
+
+  interceptSpeechRecognition();
+
+  window.addEventListener('message', function(event) {
+    if (event.data) {
+      if (event.data.type === 'resolveMediaPermission') {
+        const { promiseId, granted } = event.data;
+        if (pendingMediaResolvers[promiseId]) {
+          pendingMediaResolvers[promiseId](granted);
+        }
+      }
+    }
+  });
+
+})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
+function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
+
+ Copyright The Closure Library Authors.
+ SPDX-License-Identifier: Apache-2.0
+*/
+function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
+let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
+null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
+G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
+16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
+(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
+(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
+url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
+</script><script data-bard-client-injected="true">((function(modelInformation) {
+  const originalFetch = window.fetch;
+  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
+  let googleLlmBaseApiUrls = [
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
+  ];
+  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+    );
+  });
+  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+
+  const pendingFetchResolvers = {};
+  let nextPromiseId = 0;
+
+  function handleStringInput(input, optionsArgument) {
+    const actualUrl = input;
+    const fetchCallArgs = [actualUrl, optionsArgument];
+    const effectiveOptions = optionsArgument || {};
+    const bodyForApiKeyCheck = effectiveOptions.body;
+    const bodyForPostMessage = effectiveOptions.body;
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  function handleRequestInput(input, optionsArgument) {
+    const actualUrl = input.url;
+    const fetchCallArgs = [input, optionsArgument];
+    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (optionsArgument) {
+      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
+      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
+      if ('body' in optionsArgument) {
+        bodyForApiKeyCheck = optionsArgument.body;
+        bodyForPostMessage = optionsArgument.body;
+      } else {
+        bodyForApiKeyCheck = undefined;
+        bodyForPostMessage = input.body;
+      }
+    } else {
+      bodyForApiKeyCheck = undefined;
+      bodyForPostMessage = input.body;
+    }
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  window.fetch = function(input, optionsArgument) {
+    let actualUrl;
+    let fetchCallArgs;
+    let effectiveOptions = {};
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (typeof input === 'string') {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
+    } else if (input instanceof Request) {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
+    } else {
+      return originalFetch.apply(window, [input, optionsArgument]);
+    }
+
+    effectiveOptions.method = effectiveOptions.method || 'GET';
+    if (!effectiveOptions.headers) {
+      effectiveOptions.headers = new Headers();
+    }
+
+
+    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
+      let apiKeyIsNull = true;
+
+      const regex = new RegExp("models/([^:]+)");
+      const modelNameMatch = actualUrl.match(regex);
+      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
+
+
+      try {
+        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
+        const apiKeyParam = urlObject.searchParams.get('key');
+        if (apiKeyParam) {
+          apiKeyIsNull = false;
+        }
+      } catch (e) {
+        // Continue checks even if URL parsing fails
+      }
+
+      if (apiKeyIsNull && effectiveOptions.headers) {
+        const h = new Headers(effectiveOptions.headers);
+        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
+        if (apiKeyHeaderValue) {
+          apiKeyIsNull = false;
+          return originalFetch.apply(window, fetchCallArgs);
+        }
+      }
+
+      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
+        try {
+          const bodyData = JSON.parse(bodyForApiKeyCheck);
+          if (bodyData && bodyData.apiKey) {
+            apiKeyIsNull = false;
+            return originalFetch.apply(window, fetchCallArgs);
+          }
+        } catch (e) {
+          // Ignore JSON parsing errors
+        }
+      }
+
+      if(apiKeyIsNull) {
+        const promiseId = nextPromiseId++;
+        const promise = new Promise((resolve) => {
+          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
+            delete pendingFetchResolvers[promiseId];
+            resolve(resolvedResponse);
+          };
+        });
+
+        let serializedBodyForPostMessage;
+        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
+            serializedBodyForPostMessage = bodyForPostMessage;
+        } else if (bodyForPostMessage instanceof ReadableStream) {
+            serializedBodyForPostMessage = null;
+        } else {
+            try {
+                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
+            } catch (e) {
+                serializedBodyForPostMessage = null;
+            }
+        }
+
+        const messageOptions = {
+            method: effectiveOptions.method,
+            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
+            body: serializedBodyForPostMessage
+        };
+
+        window.parent.postMessage({
+          type: 'requestFetch',
+          url: actualUrl,
+          modelName: modelName,
+          options: messageOptions,
+          promiseId: promiseId,
+        }, '*');
+
+        return promise;
+      }
+      return originalFetch.apply(window, fetchCallArgs);
+    }
+    return originalFetch.apply(window, fetchCallArgs);
+  };
+
+  window.addEventListener('message', function(event) {
+    if (event.data && event.data.type === 'resolveFetch') {
+      const { promiseId, response } = event.data;
+      if (pendingFetchResolvers[promiseId]) {
+        try {
+          const reconstructedResponse = new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: new Headers(response.headers),
+          });
+          pendingFetchResolvers[promiseId](reconstructedResponse);
+        } catch (error) {
+          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
+        }
+      }
+    }
+  });
+
+}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
+  const OVERLAY_SELECTOR =
+    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
+
+  function isVisibleOverlay(element) {
+    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
+      return false;
+    }
+    if (window.getComputedStyle(element).visibility === 'hidden') {
+      return false;
+    }
+    for (let cur = element; cur; cur = cur.parentElement) {
+      if (window.getComputedStyle(cur).display === 'none') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hasOpenOverlay() {
+    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (let i = 0; i < candidates.length; i++) {
+      if (isVisibleOverlay(candidates[i])) {
+        return true;
+      }
+    }
+    try {
+      if (document.querySelector('[popover]:popover-open')) {
+        return true;
+      }
+    } catch (e) {
+      // Ignore engines that do not support :popover-open.
+    }
+    return false;
+  }
+
+  function isNonEmptySearchInput(target) {
+    return (
+      Boolean(target) &&
+      target.tagName === 'INPUT' &&
+      typeof target.type === 'string' &&
+      target.type.toLowerCase() === 'search' &&
+      typeof target.value === 'string' &&
+      target.value.length > 0
+    );
+  }
+
+  function shouldIgnoreEscape(event) {
+    return (
+      event.key !== 'Escape' ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.repeat ||
+      event.keyCode === 229 ||
+      isNonEmptySearchInput(event.target)
+    );
+  }
+
+  let shouldIgnoreCaptureState = false;
+
+  window.addEventListener(
+    'keydown',
+    function(event) {
+      if (event.key === 'Escape') {
+        shouldIgnoreCaptureState =
+          hasOpenOverlay() || isNonEmptySearchInput(event.target);
+      }
+    },
+    {capture: true},
+  );
+
+  window.addEventListener('keydown', function(event) {
+    if (
+      shouldIgnoreEscape(event) ||
+      event.defaultPrevented ||
+      shouldIgnoreCaptureState
+    ) {
+      return;
+    }
+    const wasBlockedOnCapture = shouldIgnoreCaptureState;
+    queueMicrotask(function() {
+      if (event.defaultPrevented || wasBlockedOnCapture) {
+        return;
+      }
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({'type': 'escapeKey'}, '*');
+      }
+    });
+  });
+})();</script><script data-bard-client-injected="true">(function() {
+  function normalizeSlug(str) {
+    try {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^p{L}p{N}s_-]/gu, '')
+        .replace(/s+/g, '-');
+    } catch (e) {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9s_-]/g, '')
+        .replace(/s+/g, '-');
+    }
+  }
+
+  function findTargetElement(hash) {
+    if (!hash || hash === '#') {
+      return null;
+    }
+    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
+    let decodedId = rawId;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch (e) {
+      // Ignore URI malformed errors.
+    }
+
+    // 1. Direct ID match (raw and decoded).
+    let target = document.getElementById(rawId) || document.getElementById(decodedId);
+    if (target) {
+      return target;
+    }
+
+    // 2. Name attribute match (<a name="...">).
+    try {
+      if (typeof CSS !== 'undefined' && CSS.escape) {
+        target =
+          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
+          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
+      } else {
+        const namedElements = document.getElementsByName(rawId);
+        if (namedElements && namedElements.length > 0) {
+          return namedElements[0];
+        }
+      }
+    } catch (e) {
+      // Ignore querySelector syntax errors.
+    }
+    if (target) {
+      return target;
+    }
+
+    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
+    const targetSlug = normalizeSlug(decodedId);
+    if (targetSlug) {
+      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+        if (normalizeSlug(heading.textContent || '') === targetSlug) {
+          return heading;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  document.addEventListener('click', function(event) {
+    const target = event.target;
+    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
+    if (!anchor) {
+      return;
+    }
+
+    const href = anchor.getAttribute('href');
+    if (
+      !href ||
+      href.trim().toLowerCase().startsWith('javascript:') ||
+      anchor.hasAttribute('download')
+    ) {
+      return;
+    }
+
+    // Check if the link is an in-page hash / anchor link.
+    if (href.startsWith('#')) {
+      event.preventDefault();
+      const targetElement = findTargetElement(href);
+      if (targetElement) {
+        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }
+      return;
+    }
+
+    // Check if the URL has the same origin/pathname but with a hash.
+    try {
+      const url = new URL(anchor.href, window.location.href);
+      if (
+        url.hash &&
+        url.origin === window.location.origin &&
+        url.pathname === window.location.pathname
+      ) {
+        event.preventDefault();
+        const targetElement = findTargetElement(url.hash);
+        if (targetElement) {
+          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+        return;
+      }
+    } catch (e) {
+      // Fall through if URL parsing fails.
+    }
+
+    // For all external or full navigation links, prevent iframe-level navigation
+    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
+    // safely in a new tab/window.
+    if (anchor.target !== '_blank') {
+      event.preventDefault();
+      window.open(anchor.href, '_blank', 'noopener,noreferrer');
+    }
+  }, {capture: true});
+})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const originalConsoleLog = console.log;
+  const originalConsoleError = console.error;
+
+    /**
+   * Normalizes an error event or a promise rejection reason into a structured error object.
+   * @param {*} errorEventOrReason The error object or reason.
+   * @return {object} Structured error data { message, name, stack }.
+   */
+  function getErrorObject(errorEventOrReason) {
+    if (errorEventOrReason instanceof Error) {
+      return {
+        message: errorEventOrReason.message,
+        name: errorEventOrReason.name,
+        stack: errorEventOrReason.stack,
+      };
+    }
+    // Fallback for non-Error objects.
+    try {
+      return {
+        message: JSON.stringify(errorEventOrReason),
+        name: 'UnknownErrorType',
+        stack: null,
+      };
+    } catch (e) {
+      return {
+        message: String(errorEventOrReason),
+        name: 'UnknownErrorTypeNonStringifiable',
+        stack: null,
+      };
+    }
+  }
+
+  /**
+   * Converts an array of arguments (from log/error) into a single string.
+   * Handles Error objects specially to include their message and stack.
+   * @param {Array<*>} args - Arguments passed to console methods.
+   * @return {string} A string representation of the arguments.
+   */
+  function stringifyArgs(args) {
+    return args
+      .map((arg) => {
+        if (arg instanceof Error) {
+          const {message, stack} = arg;
+          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
+        }
+        if (typeof arg === 'object' && arg !== null) {
+          try {
+            return JSON.stringify(arg);
+          } catch (error) {
+            return '[Circular Object]';
+          }
+        } else {
+          return String(arg);
+        }
+      })
+      .join(' ');
+  }
+
+  console.log = function(...args) {
+    const logString = stringifyArgs(args);
+    window.parent.postMessage({ type: 'log', message: logString }, '*');
+    originalConsoleLog.apply(console, args);
+  };
+
+  console.error = function(...args) {
+    let errorData;
+    if (args.length > 0 && args[0] instanceof Error) {
+      const err = args[0];
+      // If the first arg is an Error, capture its details.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        ...getErrorObject(err),
+        rawArgsString: stringifyArgs(args.slice(1)),
+        timestamp: new Date().toISOString(),
+      };
+    } else {
+      // If not an Error object, treat all args as a general error message.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        message: stringifyArgs(args),
+        name: 'ConsoleLoggedError',
+        stack: null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+    window.parent.postMessage(errorData, '*');
+    originalConsoleError.apply(console, args);
+  };
+
+  // Listen for global unhandled synchronous errors.
+  window.addEventListener('error', function(event) {
+    const errorDetails = event.error ? getErrorObject(event.error) : {
+      message: event.message,
+      name: 'GlobalError',
+      stack: null,
+      filename: event.filename,
+      lineno: event.lineno,
+      colno: event.colno,
+    };
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'global',
+      ...errorDetails,
+      message: errorDetails.message || event.message,
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+  // Listen for unhandled promise rejections (asynchronous errors).
+  window.addEventListener('unhandledrejection', function(event) {
+    const errorDetails = getErrorObject(event.reason);
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'unhandledrejection',
+      ...errorDetails,
+      message: errorDetails.message || 'Unhandled Promise Rejection',
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+})();</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>KBI CUP 2026 — Official Tournament App</title>
+  <meta name="theme-color" content="#0F172A">
+  <meta name="description" content="Aplikasi Jadwal, Klasemen, Bagan, Pengocokan Tim, dan Statistik Kartu Turnamen KBI CUP 2026 (Vercel + Supabase)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&amp;display=swap" rel="stylesheet">
+
+  <!-- FontAwesome & Lucide Icons CDN -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <script src="https://unpkg.com/lucide@latest" crossorigin="anonymous"></script>
+
+  <!-- Supabase JS Client v2 & JSZip CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" crossorigin="anonymous"></script>
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'] },
+          colors: {
+            navy: { 950: '#080D1A', 900: '#0F172A', 800: '#1E293B', 700: '#334155' },
+            emerald: { 400: '#34D399', 500: '#10B981', 600: '#059669' },
+            amber: { 400: '#FBBF24', 500: '#F59E0B' }
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Web App Manifest & Icons Dinamis -->
+  <script>
+    (function setupPWAManifest() {
+      const svgIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+        <rect width="512" height="512" rx="112" fill="#0F172A"/>
+        <rect x="36" y="36" width="440" height="440" rx="88" fill="none" stroke="#10B981" stroke-width="14" stroke-opacity="0.35"/>
+        <path d="M168 128h176v46c0 54-36 98-88 106-52-8-88-52-88-106v-46z" fill="#F59E0B"/>
+        <rect x="236" y="274" width="40" height="64" fill="#F59E0B"/>
+        <rect x="184" y="334" width="144" height="28" rx="10" fill="#10B981"/>
+        <text x="256" y="424" font-family="Arial,sans-serif" font-weight="900" font-size="42" fill="#FFFFFF" text-anchor="middle">KBI CUP 2026</text>
+      </svg>`;
+      const iconUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgIcon);
+
+      const linkIcon = document.createElement('link');
+      linkIcon.rel = 'icon';
+      linkIcon.href = iconUrl;
+      document.head.appendChild(linkIcon);
+
+      const manifest = {
+        name: "KBI CUP 2026",
+        short_name: "KBI CUP",
+        description: "Aplikasi Turnamen KBI CUP 2026 (Vercel + Supabase)",
+        start_url: "/",
+        display: "standalone",
+        background_color: "#0F172A",
+        theme_color: "#0F172A",
+        icons: [{ src: iconUrl, sizes: "512x512", type: "image/svg+xml", purpose: "any maskable" }]
+      };
+      const manifestBlob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+      const linkManifest = document.createElement('link');
+      linkManifest.rel = 'manifest';
+      linkManifest.href = URL.createObjectURL(manifestBlob);
+      document.head.appendChild(linkManifest);
+    })();
+  </script><link rel="icon" href="data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20512%20512%22%3E%0A%20%20%20%20%20%20%20%20%3Crect%20width%3D%22512%22%20height%3D%22512%22%20rx%3D%22112%22%20fill%3D%22%230F172A%22%2F%3E%0A%20%20%20%20%20%20%20%20%3Crect%20x%3D%2236%22%20y%3D%2236%22%20width%3D%22440%22%20height%3D%22440%22%20rx%3D%2288%22%20fill%3D%22none%22%20stroke%3D%22%2310B981%22%20stroke-width%3D%2214%22%20stroke-opacity%3D%220.35%22%2F%3E%0A%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M168%20128h176v46c0%2054-36%2098-88%20106-52-8-88-52-88-106v-46z%22%20fill%3D%22%23F59E0B%22%2F%3E%0A%20%20%20%20%20%20%20%20%3Crect%20x%3D%22236%22%20y%3D%22274%22%20width%3D%2240%22%20height%3D%2264%22%20fill%3D%22%23F59E0B%22%2F%3E%0A%20%20%20%20%20%20%20%20%3Crect%20x%3D%22184%22%20y%3D%22334%22%20width%3D%22144%22%20height%3D%2228%22%20rx%3D%2210%22%20fill%3D%22%2310B981%22%2F%3E%0A%20%20%20%20%20%20%20%20%3Ctext%20x%3D%22256%22%20y%3D%22424%22%20font-family%3D%22Arial%2Csans-serif%22%20font-weight%3D%22900%22%20font-size%3D%2242%22%20fill%3D%22%23FFFFFF%22%20text-anchor%3D%22middle%22%3EKBI%20CUP%202026%3C%2Ftext%3E%0A%20%20%20%20%20%20%3C%2Fsvg%3E"><link rel="manifest" href="blob:https://0ybzxsg4r68s4eg79y1bl7oeomcqcshpzk6ctbug93b04cztrr-h1039199418.scf.usercontent.goog/2c75a0c0-1bff-4659-851c-d61f5dfdf555">
+
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #0F172A;
+      color: #F8FAFC;
+      -webkit-tap-highlight-color: transparent;
+      overflow-x: hidden;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0F172A; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+    @keyframes pulse-live {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(1.25); }
+    }
+    .animate-live-dot { animation: pulse-live 1.4s infinite ease-in-out; }
+    @keyframes slot-shuffle {
+      0% { transform: translateY(-4px); opacity: 0.7; }
+      50% { transform: translateY(4px); opacity: 1; }
+      100% { transform: translateY(0); opacity: 1; }
+    }
+    .animate-shuffle { animation: slot-shuffle 0.16s infinite ease-in-out; }
+  </style>
+<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:Inter, sans-serif;font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.pointer-events-none{pointer-events:none}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0px}.inset-x-0{left:0px;right:0px}.bottom-0{bottom:0px}.left-3\.5{left:0.875rem}.right-4{right:1rem}.top-0{top:0px}.top-1\/2{top:50%}.top-20{top:5rem}.z-40{z-index:40}.z-50{z-index:50}.col-span-full{grid-column:1 / -1}.mx-auto{margin-left:auto;margin-right:auto}.my-8{margin-top:2rem;margin-bottom:2rem}.my-auto{margin-top:auto;margin-bottom:auto}.mb-0\.5{margin-bottom:0.125rem}.mb-1{margin-bottom:0.25rem}.mb-1\.5{margin-bottom:0.375rem}.mb-2{margin-bottom:0.5rem}.mb-2\.5{margin-bottom:0.625rem}.mb-3{margin-bottom:0.75rem}.mb-4{margin-bottom:1rem}.mb-6{margin-bottom:1.5rem}.mr-1{margin-right:0.25rem}.mr-1\.5{margin-right:0.375rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.mt-2{margin-top:0.5rem}.mt-2\.5{margin-top:0.625rem}.block{display:block}.inline-block{display:inline-block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-10{height:2.5rem}.h-12{height:3rem}.h-16{height:4rem}.h-2\.5{height:0.625rem}.h-7{height:1.75rem}.h-8{height:2rem}.max-h-44{max-height:11rem}.max-h-56{max-height:14rem}.max-h-\[480px\]{max-height:480px}.max-h-\[82vh\]{max-height:82vh}.min-h-screen{min-height:100vh}.w-10{width:2.5rem}.w-12{width:3rem}.w-2\.5{width:0.625rem}.w-20{width:5rem}.w-7{width:1.75rem}.w-8{width:2rem}.w-full{width:100%}.w-16{width:4rem}.min-w-\[820px\]{min-width:820px}.max-w-2xl{max-width:42rem}.max-w-7xl{max-width:80rem}.max-w-lg{max-width:32rem}.max-w-md{max-width:28rem}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.border-collapse{border-collapse:collapse}.-translate-y-1\/2{--tw-translate-y:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.cursor-pointer{cursor:pointer}.select-none{-webkit-user-select:none;user-select:none}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.grid-cols-4{grid-template-columns:repeat(4, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-end{align-items:flex-end}.items-center{align-items:center}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1{gap:0.25rem}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.gap-5{gap:1.25rem}.gap-6{gap:1.5rem}.gap-8{gap:2rem}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.25rem * var(--tw-space-y-reverse))}.space-y-6 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.5rem * var(--tw-space-y-reverse))}.space-y-8 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(2rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(2rem * var(--tw-space-y-reverse))}.divide-y > :not([hidden]) ~ :not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.divide-slate-700\/50 > :not([hidden]) ~ :not([hidden]){border-color:rgb(51 65 85 / 0.5)}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.whitespace-nowrap{white-space:nowrap}.rounded-2xl{border-radius:1rem}.rounded-3xl{border-radius:1.5rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-xl{border-radius:0.75rem}.border{border-width:1px}.border-b{border-bottom-width:1px}.border-t{border-top-width:1px}.border-amber-400\/40{border-color:rgb(251 191 36 / 0.4)}.border-amber-500\/30{border-color:rgb(245 158 11 / 0.3)}.border-emerald-500\/30{border-color:rgb(16 185 129 / 0.3)}.border-purple-500\/30{border-color:rgb(168 85 247 / 0.3)}.border-rose-500\/30{border-color:rgb(244 63 94 / 0.3)}.border-slate-600{--tw-border-opacity:1;border-color:rgb(71 85 105 / var(--tw-border-opacity, 1))}.border-slate-700{--tw-border-opacity:1;border-color:rgb(51 65 85 / var(--tw-border-opacity, 1))}.border-slate-700\/60{border-color:rgb(51 65 85 / 0.6)}.border-slate-700\/70{border-color:rgb(51 65 85 / 0.7)}.border-slate-800{--tw-border-opacity:1;border-color:rgb(30 41 59 / var(--tw-border-opacity, 1))}.border-slate-800\/60{border-color:rgb(30 41 59 / 0.6)}.border-amber-400\/50{border-color:rgb(251 191 36 / 0.5)}.border-amber-500\/60{border-color:rgb(245 158 11 / 0.6)}.border-slate-700\/50{border-color:rgb(51 65 85 / 0.5)}.bg-navy-900{--tw-bg-opacity:1;background-color:rgb(15 23 42 / var(--tw-bg-opacity, 1))}.bg-amber-400{--tw-bg-opacity:1;background-color:rgb(251 191 36 / var(--tw-bg-opacity, 1))}.bg-amber-500{--tw-bg-opacity:1;background-color:rgb(245 158 11 / var(--tw-bg-opacity, 1))}.bg-amber-500\/15{background-color:rgb(245 158 11 / 0.15)}.bg-amber-500\/20{background-color:rgb(245 158 11 / 0.2)}.bg-black\/75{background-color:rgb(0 0 0 / 0.75)}.bg-black\/80{background-color:rgb(0 0 0 / 0.8)}.bg-blue-500\/15{background-color:rgb(59 130 246 / 0.15)}.bg-emerald-500{--tw-bg-opacity:1;background-color:rgb(16 185 129 / var(--tw-bg-opacity, 1))}.bg-emerald-500\/15{background-color:rgb(16 185 129 / 0.15)}.bg-emerald-500\/20{background-color:rgb(16 185 129 / 0.2)}.bg-navy-800{--tw-bg-opacity:1;background-color:rgb(30 41 59 / var(--tw-bg-opacity, 1))}.bg-navy-800\/80{background-color:rgb(30 41 59 / 0.8)}.bg-navy-800\/90{background-color:rgb(30 41 59 / 0.9)}.bg-navy-900\/40{background-color:rgb(15 23 42 / 0.4)}.bg-navy-900\/90{background-color:rgb(15 23 42 / 0.9)}.bg-navy-900\/95{background-color:rgb(15 23 42 / 0.95)}.bg-navy-950{--tw-bg-opacity:1;background-color:rgb(8 13 26 / var(--tw-bg-opacity, 1))}.bg-navy-950\/60{background-color:rgb(8 13 26 / 0.6)}.bg-navy-950\/95{background-color:rgb(8 13 26 / 0.95)}.bg-rose-500\/15{background-color:rgb(244 63 94 / 0.15)}.bg-rose-500\/20{background-color:rgb(244 63 94 / 0.2)}.bg-slate-700{--tw-bg-opacity:1;background-color:rgb(51 65 85 / var(--tw-bg-opacity, 1))}.bg-slate-800{--tw-bg-opacity:1;background-color:rgb(30 41 59 / var(--tw-bg-opacity, 1))}.bg-navy-800\/50{background-color:rgb(30 41 59 / 0.5)}.bg-gradient-to-br{background-image:linear-gradient(to bottom right, var(--tw-gradient-stops))}.bg-gradient-to-r{background-image:linear-gradient(to right, var(--tw-gradient-stops))}.bg-gradient-to-b{background-image:linear-gradient(to bottom, var(--tw-gradient-stops))}.from-amber-400{--tw-gradient-from:#FBBF24 var(--tw-gradient-from-position);--tw-gradient-to:rgb(251 191 36 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-amber-950\/60{--tw-gradient-from:rgb(69 26 3 / 0.6) var(--tw-gradient-from-position);--tw-gradient-to:rgb(69 26 3 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-emerald-950\/80{--tw-gradient-from:rgb(2 44 34 / 0.8) var(--tw-gradient-from-position);--tw-gradient-to:rgb(2 44 34 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-amber-300{--tw-gradient-from:#fcd34d var(--tw-gradient-from-position);--tw-gradient-to:rgb(252 211 77 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-amber-500\/20{--tw-gradient-from:rgb(245 158 11 / 0.2) var(--tw-gradient-from-position);--tw-gradient-to:rgb(245 158 11 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.via-navy-800{--tw-gradient-to:rgb(30 41 59 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #1E293B var(--tw-gradient-via-position), var(--tw-gradient-to)}.to-amber-500{--tw-gradient-to:#F59E0B var(--tw-gradient-to-position)}.to-amber-600{--tw-gradient-to:#d97706 var(--tw-gradient-to-position)}.to-navy-800{--tw-gradient-to:#1E293B var(--tw-gradient-to-position)}.to-navy-900{--tw-gradient-to:#0F172A var(--tw-gradient-to-position)}.p-1\.5{padding:0.375rem}.p-2{padding:0.5rem}.p-3{padding:0.75rem}.p-3\.5{padding:0.875rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.px-4{padding-left:1rem;padding-right:1rem}.px-5{padding-left:1.25rem;padding-right:1.25rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-3\.5{padding-top:0.875rem;padding-bottom:0.875rem}.py-4{padding-top:1rem;padding-bottom:1rem}.py-12{padding-top:3rem;padding-bottom:3rem}.py-6{padding-top:1.5rem;padding-bottom:1.5rem}.py-8{padding-top:2rem;padding-bottom:2rem}.pb-24{padding-bottom:6rem}.pb-1{padding-bottom:0.25rem}.pb-4{padding-bottom:1rem}.pb-5{padding-bottom:1.25rem}.pb-6{padding-bottom:1.5rem}.pb-8{padding-bottom:2rem}.pl-2{padding-left:0.5rem}.pl-4{padding-left:1rem}.pl-9{padding-left:2.25rem}.pr-1{padding-right:0.25rem}.pr-2{padding-right:0.5rem}.pr-3\.5{padding-right:0.875rem}.pr-4{padding-right:1rem}.pt-2{padding-top:0.5rem}.pt-4{padding-top:1rem}.pt-5{padding-top:1.25rem}.text-left{text-align:left}.text-center{text-align:center}.font-mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}.text-2xl{font-size:1.5rem;line-height:2rem}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.text-3xl{font-size:1.875rem;line-height:2.25rem}.font-black{font-weight:900}.font-bold{font-weight:700}.font-extrabold{font-weight:800}.font-medium{font-weight:500}.font-normal{font-weight:400}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.leading-relaxed{line-height:1.625}.leading-tight{line-height:1.25}.tracking-tight{letter-spacing:-0.025em}.tracking-wider{letter-spacing:0.05em}.tracking-widest{letter-spacing:0.1em}.text-slate-100{--tw-text-opacity:1;color:rgb(241 245 249 / var(--tw-text-opacity, 1))}.text-amber-400{--tw-text-opacity:1;color:rgb(251 191 36 / var(--tw-text-opacity, 1))}.text-blue-400{--tw-text-opacity:1;color:rgb(96 165 250 / var(--tw-text-opacity, 1))}.text-emerald-400{--tw-text-opacity:1;color:rgb(52 211 153 / var(--tw-text-opacity, 1))}.text-navy-950{--tw-text-opacity:1;color:rgb(8 13 26 / var(--tw-text-opacity, 1))}.text-purple-300{--tw-text-opacity:1;color:rgb(216 180 254 / var(--tw-text-opacity, 1))}.text-rose-400{--tw-text-opacity:1;color:rgb(251 113 133 / var(--tw-text-opacity, 1))}.text-slate-200{--tw-text-opacity:1;color:rgb(226 232 240 / var(--tw-text-opacity, 1))}.text-slate-300{--tw-text-opacity:1;color:rgb(203 213 225 / var(--tw-text-opacity, 1))}.text-slate-400{--tw-text-opacity:1;color:rgb(148 163 184 / var(--tw-text-opacity, 1))}.text-slate-500{--tw-text-opacity:1;color:rgb(100 116 139 / var(--tw-text-opacity, 1))}.text-slate-500\/80{color:rgb(100 116 139 / 0.8)}.text-slate-600\/50{color:rgb(71 85 105 / 0.5)}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.placeholder-slate-400::placeholder{--tw-placeholder-opacity:1;color:rgb(148 163 184 / var(--tw-placeholder-opacity, 1))}.shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-xl{--tw-shadow:0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 20px 25px -5px var(--tw-shadow-color), 0 8px 10px -6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-amber-500\/20{--tw-shadow-color:rgb(245 158 11 / 0.2);--tw-shadow:var(--tw-shadow-colored)}.shadow-amber-500\/25{--tw-shadow-color:rgb(245 158 11 / 0.25);--tw-shadow:var(--tw-shadow-colored)}.shadow-emerald-500\/20{--tw-shadow-color:rgb(16 185 129 / 0.2);--tw-shadow:var(--tw-shadow-colored)}.shadow-amber-500\/30{--tw-shadow-color:rgb(245 158 11 / 0.3);--tw-shadow:var(--tw-shadow-colored)}.backdrop-blur-lg{--tw-backdrop-blur:blur(16px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.backdrop-blur-md{--tw-backdrop-blur:blur(12px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.backdrop-blur-sm{--tw-backdrop-blur:blur(4px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.hover\:border-amber-400:hover{--tw-border-opacity:1;border-color:rgb(251 191 36 / var(--tw-border-opacity, 1))}.hover\:border-emerald-500:hover{--tw-border-opacity:1;border-color:rgb(16 185 129 / var(--tw-border-opacity, 1))}.hover\:border-slate-500:hover{--tw-border-opacity:1;border-color:rgb(100 116 139 / var(--tw-border-opacity, 1))}.hover\:bg-amber-400:hover{--tw-bg-opacity:1;background-color:rgb(251 191 36 / var(--tw-bg-opacity, 1))}.hover\:bg-amber-500\/25:hover{background-color:rgb(245 158 11 / 0.25)}.hover\:bg-amber-500\/30:hover{background-color:rgb(245 158 11 / 0.3)}.hover\:bg-emerald-400:hover{--tw-bg-opacity:1;background-color:rgb(52 211 153 / var(--tw-bg-opacity, 1))}.hover\:bg-emerald-500\/25:hover{background-color:rgb(16 185 129 / 0.25)}.hover\:bg-navy-900:hover{--tw-bg-opacity:1;background-color:rgb(15 23 42 / var(--tw-bg-opacity, 1))}.hover\:bg-rose-500\/30:hover{background-color:rgb(244 63 94 / 0.3)}.hover\:bg-slate-600:hover{--tw-bg-opacity:1;background-color:rgb(71 85 105 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-700:hover{--tw-bg-opacity:1;background-color:rgb(51 65 85 / var(--tw-bg-opacity, 1))}.hover\:bg-navy-700\/60:hover{background-color:rgb(51 65 85 / 0.6)}.hover\:bg-navy-800\/80:hover{background-color:rgb(30 41 59 / 0.8)}.hover\:from-amber-300:hover{--tw-gradient-from:#fcd34d var(--tw-gradient-from-position);--tw-gradient-to:rgb(252 211 77 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.hover\:to-amber-400:hover{--tw-gradient-to:#FBBF24 var(--tw-gradient-to-position)}.hover\:text-slate-400:hover{--tw-text-opacity:1;color:rgb(148 163 184 / var(--tw-text-opacity, 1))}.hover\:text-white:hover{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.hover\:text-slate-200:hover{--tw-text-opacity:1;color:rgb(226 232 240 / var(--tw-text-opacity, 1))}.focus\:border-amber-500:focus{--tw-border-opacity:1;border-color:rgb(245 158 11 / var(--tw-border-opacity, 1))}.focus\:border-emerald-500:focus{--tw-border-opacity:1;border-color:rgb(16 185 129 / var(--tw-border-opacity, 1))}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}@media (min-width: 640px){.sm\:col-span-2{grid-column:span 2 / span 2}.sm\:block{display:block}.sm\:inline{display:inline}.sm\:inline-flex{display:inline-flex}.sm\:w-64{width:16rem}.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.sm\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.sm\:grid-cols-4{grid-template-columns:repeat(4, minmax(0, 1fr))}.sm\:flex-row{flex-direction:row}.sm\:items-center{align-items:center}.sm\:p-4{padding:1rem}.sm\:p-6{padding:1.5rem}.sm\:p-8{padding:2rem}.sm\:text-3xl{font-size:1.875rem;line-height:2.25rem}.sm\:text-base{font-size:1rem;line-height:1.5rem}.sm\:text-lg{font-size:1.125rem;line-height:1.75rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}.sm\:text-xl{font-size:1.25rem;line-height:1.75rem}}@media (min-width: 768px){.md\:col-span-2{grid-column:span 2 / span 2}.md\:flex{display:flex}.md\:hidden{display:none}.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.md\:flex-row{flex-direction:row}.md\:items-center{align-items:center}.md\:pb-8{padding-bottom:2rem}}@media (min-width: 1024px){.lg\:col-span-5{grid-column:span 5 / span 5}.lg\:col-span-7{grid-column:span 7 / span 7}.lg\:grid-cols-12{grid-template-columns:repeat(12, minmax(0, 1fr))}.lg\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.lg\:grid-cols-4{grid-template-columns:repeat(4, minmax(0, 1fr))}}</style></head>
+<body class="min-h-screen flex flex-col bg-navy-900 text-slate-100 pb-24 md:pb-8">
+
+  <!-- TOP NAVIGATION HEADER -->
+  <header class="sticky top-0 z-40 bg-navy-900/95 backdrop-blur-md border-b border-slate-800">
+    <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
+      <!-- Brand Logo (Klik 3x untuk akses tersembunyi Panitia) -->
+      <div class="flex items-center gap-3 cursor-pointer select-none" onclick="handleSecretBrandTap()" title="KBI CUP 2026">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center shadow-lg shadow-amber-500/20 text-navy-950 text-lg">
+          <i class="fa-solid fa-trophy"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-white">KBI CUP <span class="text-amber-400">2026</span></h1>
+            <span id="db-status-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">LOCAL</span>
+          </div>
+          <p class="text-[11px] text-slate-400 hidden sm:block">Sistem Setengah Kompetisi • 8 Tim • 2 Grup</p>
+        </div>
+      </div>
+
+      <!-- Desktop Menu Tabs -->
+      <nav class="hidden md:flex items-center gap-1.5 bg-navy-800/80 p-1.5 rounded-2xl border border-slate-700/60">
+        <button onclick="switchTab('matches')" data-nav="matches" class="nav-btn px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 bg-emerald-500 text-navy-950 shadow-md shadow-emerald-500/20 transition">
+          <i class="fa-regular fa-calendar-days"></i>
+          <span>Jadwal &amp; Skor</span>
+        </button>
+        <button onclick="switchTab('standings')" data-nav="standings" class="nav-btn px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 text-slate-300 hover:text-white hover:bg-navy-700/60 transition">
+          <i class="fa-solid fa-table-list"></i>
+          <span>Klasemen Grup</span>
+        </button>
+        <button onclick="switchTab('bracket')" data-nav="bracket" class="nav-btn px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 text-slate-300 hover:text-white hover:bg-navy-700/60 transition">
+          <i class="fa-solid fa-sitemap"></i>
+          <span>Bagan Turnamen</span>
+        </button>
+        <button onclick="switchTab('cards')" data-nav="cards" class="nav-btn px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 text-slate-300 hover:text-white hover:bg-navy-700/60 transition">
+          <i class="fa-solid fa-square text-amber-400"></i>
+          <span>Disiplin &amp; Kartu</span>
+        </button>
+        <button id="desktop-nav-admin" onclick="switchTab('admin')" data-nav="admin" class="nav-btn px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 text-slate-300 hover:text-white hover:bg-navy-700/60 transition">
+          <i class="fa-solid fa-user-shield"></i>
+          <span>Panel Panitia</span>
+        </button>
+      </nav>
+
+      <!-- Right Action Buttons -->
+      <div class="flex items-center gap-2">
+        <button id="header-role-pill" onclick="switchTab('admin')" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[11px] font-bold hover:bg-emerald-500/25 transition">
+          <i class="fa-solid fa-circle-check"></i> <span id="header-role-text">Panitia</span>
+        </button>
+        <button onclick="downloadVercelSupabaseZip()" title="Download Paket ZIP (Vercel + Supabase)" class="px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 text-xs font-bold flex items-center gap-1.5 transition">
+          <i class="fa-solid fa-file-zipper"></i>
+          <span class="hidden sm:inline">Download ZIP</span>
+        </button>
+        <button onclick="refreshAllData()" id="btn-sync" class="px-3 py-2 rounded-xl bg-navy-800 hover:bg-slate-700 text-emerald-400 border border-slate-700/60 text-xs font-semibold flex items-center gap-1.5 transition">
+          <i id="sync-icon" class="fa-solid fa-rotate"></i>
+          <span class="hidden sm:inline">Sinkron</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN CONTENT CONTAINER -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 pt-5 pb-8">
+
+    <!-- Quick Tournament Metrics -->
+    <section class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+      <div class="bg-navy-800/80 border border-slate-700/60 rounded-2xl p-3.5 flex items-center justify-between">
+        <div>
+          <p class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Peserta</p>
+          <p class="text-lg sm:text-xl font-extrabold text-white mt-0.5">8 Tim <span class="text-xs font-normal text-emerald-400">(2 Grup)</span></p>
+        </div>
+        <div class="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center text-base">
+          <i class="fa-solid fa-users"></i>
+        </div>
+      </div>
+
+      <div class="bg-navy-800/80 border border-slate-700/60 rounded-2xl p-3.5 flex items-center justify-between">
+        <div>
+          <p class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Laga Dimainkan</p>
+          <p id="stat-matches" class="text-lg sm:text-xl font-extrabold text-white mt-0.5">0 / 0</p>
+        </div>
+        <div class="w-10 h-10 rounded-xl bg-blue-500/15 text-blue-400 flex items-center justify-center text-base">
+          <i class="fa-regular fa-clock"></i>
+        </div>
+      </div>
+
+      <div class="bg-navy-800/80 border border-slate-700/60 rounded-2xl p-3.5 flex items-center justify-between">
+        <div>
+          <p class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Total Gol</p>
+          <p id="stat-goals" class="text-lg sm:text-xl font-extrabold text-white mt-0.5">0</p>
+        </div>
+        <div class="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center text-base">
+          <i class="fa-solid fa-futbol"></i>
+        </div>
+      </div>
+
+      <div class="bg-navy-800/80 border border-slate-700/60 rounded-2xl p-3.5 flex items-center justify-between">
+        <div>
+          <p class="text-[11px] font-medium text-slate-400 uppercase tracking-wider">Kartu &amp; Pelanggaran</p>
+          <p id="stat-cards" class="text-lg sm:text-xl font-extrabold text-white mt-0.5">0 KK • 0 KM</p>
+        </div>
+        <div class="w-10 h-10 rounded-xl bg-rose-500/15 text-rose-400 flex items-center justify-center text-base">
+          <i class="fa-solid fa-triangle-exclamation"></i>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 1: JADWAL & SKOR -->
+    <section id="tab-matches" class="tab-content space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 class="text-xl font-bold text-white">Jadwal &amp; Hasil Pertandingan</h2>
+          <p class="text-xs text-slate-400">Klik kartu pertandingan untuk detail kartu kuning/merah &amp; pelanggaran.</p>
+        </div>
+        <div class="flex items-center gap-1.5 overflow-x-auto pb-1">
+          <button onclick="filterMatches('ALL')" data-filter="ALL" class="filter-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500 text-navy-950 whitespace-nowrap transition">Semua</button>
+          <button onclick="filterMatches('Grup A')" data-filter="Grup A" class="filter-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-navy-800 text-slate-300 hover:bg-slate-700 whitespace-nowrap transition">Grup A</button>
+          <button onclick="filterMatches('Grup B')" data-filter="Grup B" class="filter-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-navy-800 text-slate-300 hover:bg-slate-700 whitespace-nowrap transition">Grup B</button>
+          <button onclick="filterMatches('Knockout')" data-filter="Knockout" class="filter-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-navy-800 text-slate-300 hover:bg-slate-700 whitespace-nowrap transition">Fase Gugur</button>
+        </div>
+      </div>
+
+      <div id="matches-container" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="col-span-full text-center py-12 px-4 bg-navy-800/50 rounded-2xl border border-slate-700/50 space-y-3">
+            <div class="w-12 h-12 rounded-2xl bg-slate-800 text-slate-400 flex items-center justify-center mx-auto text-lg">
+              <i class="fa-regular fa-calendar-xmark"></i>
+            </div>
+            <div>
+              <p class="text-sm font-bold text-white">Belum Ada Jadwal Pertandingan</p>
+              <p class="text-xs text-slate-400 mt-1">Panitia dapat masuk ke Panel Panitia (klik 3x logo KBI CUP 2026) untuk mengisi 8 tim &amp; melakukan pengocokan grup.</p>
+            </div>
+          </div>
+        </div>
+    </section>
+
+    <!-- TAB 2: KLASEMEN GRUP -->
+    <section id="tab-standings" class="tab-content hidden space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <h2 class="text-xl font-bold text-white">Klasemen Fase Grup (Setengah Kompetisi)</h2>
+          <p class="text-xs text-slate-400">Urutan peringkat: Poin → Selisih Gol (SG) → Gol Masuk (GM) → Fair Play.</p>
+        </div>
+        <span class="flex items-center gap-1.5 text-xs text-emerald-400 font-semibold"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span> Peringkat 1 &amp; 2 Lolos Semifinal</span>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="bg-navy-800/90 border border-slate-700/60 rounded-2xl overflow-hidden shadow-xl">
+          <div class="px-5 py-3.5 bg-gradient-to-r from-emerald-950/80 to-navy-800 border-b border-slate-700/60 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+              <span class="w-7 h-7 rounded-lg bg-emerald-500 text-navy-950 font-black text-sm flex items-center justify-center">A</span>
+              <h3 class="font-bold text-white text-base">Klasemen Grup A</h3>
+            </div>
+            <span class="text-[11px] font-medium text-slate-400">4 Tim • Setengah Kompetisi</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-slate-700/70 text-[11px] font-bold text-slate-400 uppercase bg-navy-900/40">
+                  <th class="py-3 pl-4 pr-2 w-10">Pos</th>
+                  <th class="py-3 px-2">Tim</th>
+                  <th class="py-3 px-2 text-center">Main</th>
+                  <th class="py-3 px-2 text-center">M</th>
+                  <th class="py-3 px-2 text-center">S</th>
+                  <th class="py-3 px-2 text-center">K</th>
+                  <th class="py-3 px-2 text-center">GM</th>
+                  <th class="py-3 px-2 text-center">GK</th>
+                  <th class="py-3 px-2 text-center">SG</th>
+                  <th class="py-3 px-2 text-center">KK/KM</th>
+                  <th class="py-3 pl-2 pr-4 text-center text-white">Poin</th>
+                </tr>
+              </thead>
+              <tbody id="standings-group-a" class="divide-y divide-slate-700/50 text-sm"><tr><td colspan="11" class="py-8 text-center text-xs text-slate-400">Belum ada tim di Grup A. Menunggu pengocokan grup oleh panitia.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="bg-navy-800/90 border border-slate-700/60 rounded-2xl overflow-hidden shadow-xl">
+          <div class="px-5 py-3.5 bg-gradient-to-r from-amber-950/60 to-navy-800 border-b border-slate-700/60 flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+              <span class="w-7 h-7 rounded-lg bg-amber-400 text-navy-950 font-black text-sm flex items-center justify-center">B</span>
+              <h3 class="font-bold text-white text-base">Klasemen Grup B</h3>
+            </div>
+            <span class="text-[11px] font-medium text-slate-400">4 Tim • Setengah Kompetisi</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="border-b border-slate-700/70 text-[11px] font-bold text-slate-400 uppercase bg-navy-900/40">
+                  <th class="py-3 pl-4 pr-2 w-10">Pos</th>
+                  <th class="py-3 px-2">Tim</th>
+                  <th class="py-3 px-2 text-center">Main</th>
+                  <th class="py-3 px-2 text-center">M</th>
+                  <th class="py-3 px-2 text-center">S</th>
+                  <th class="py-3 px-2 text-center">K</th>
+                  <th class="py-3 px-2 text-center">GM</th>
+                  <th class="py-3 px-2 text-center">GK</th>
+                  <th class="py-3 px-2 text-center">SG</th>
+                  <th class="py-3 px-2 text-center">KK/KM</th>
+                  <th class="py-3 pl-2 pr-4 text-center text-white">Poin</th>
+                </tr>
+              </thead>
+              <tbody id="standings-group-b" class="divide-y divide-slate-700/50 text-sm"><tr><td colspan="11" class="py-8 text-center text-xs text-slate-400">Belum ada tim di Grup B. Menunggu pengocokan grup oleh panitia.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: BAGAN TURNAMEN -->
+    <section id="tab-bracket" class="tab-content hidden space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <h2 class="text-xl font-bold text-white">Bagan Fase Gugur — KBI CUP 2026</h2>
+          <p class="text-xs text-slate-400">Semifinal silang (Juara Grup A vs Runner-up Grup B, Juara Grup B vs Runner-up Grup A) terisi otomatis dari klasemen.</p>
+        </div>
+        <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 text-xs font-semibold">
+          <i class="fa-solid fa-trophy"></i> Road to Grand Final
+        </span>
+      </div>
+
+      <div class="overflow-x-auto pb-4">
+        <div id="bracket-container" class="min-w-[820px] grid grid-cols-3 gap-8 items-center bg-navy-950/60 border border-slate-800 rounded-3xl p-6">
+        <div class="space-y-8">
+          <h3 class="text-xs font-extrabold uppercase tracking-widest text-slate-400 text-center">Semifinal (Silang Grup)</h3>
+          
+          <div onclick="openMatchModal('M13')" class="cursor-pointer bg-navy-800 hover:bg-navy-800/80 border border-slate-700 hover:border-emerald-500 rounded-2xl p-4 shadow-xl transition">
+            <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider mb-2.5">
+              <span class="text-amber-400">Semifinal 1 (1A vs 2B)</span>
+              <div class="flex items-center gap-1.5">
+                <span class="text-slate-400">-</span>
+                
+              </div>
+            </div>
+            <div class="space-y-2">
+              <div class="flex items-center justify-between bg-navy-900/90 px-3 py-2 rounded-xl border border-slate-700/60">
+                <span class="text-xs font-bold text-white truncate pr-2">Juara A</span>
+                <span class="text-sm font-black text-slate-500">-</span>
+              </div>
+              <div class="flex items-center justify-between bg-navy-900/90 px-3 py-2 rounded-xl border border-slate-700/60">
+                <span class="text-xs font-bold text-white truncate pr-2">Runner-up B</span>
+                <span class="text-sm font-black text-slate-500">-</span>
+              </div>
+            </div>
+            <div class="mt-2.5 flex items-center justify-between text-[10px] text-slate-400">
+              <span>- • -</span>
+              <span class="text-emerald-400 font-semibold">Scheduled</span>
+            </div>
+          </div>
+        
+          
+          <div onclick="openMatchModal('M14')" class="cursor-pointer bg-navy-800 hover:bg-navy-800/80 border border-slate-700 hover:border-emerald-500 rounded-2xl p-4 shadow-xl transition">
+            <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider mb-2.5">
+              <span class="text-amber-400">Semifinal 2 (1B vs 2A)</span>
+              <div class="flex items-center gap-1.5">
+                <span class="text-slate-400">-</span>
+                
+              </div>
+            </div>
+            <div class="space-y-2">
+              <div class="flex items-center justify-between bg-navy-900/90 px-3 py-2 rounded-xl border border-slate-700/60">
+                <span class="text-xs font-bold text-white truncate pr-2">Juara B</span>
+                <span class="text-sm font-black text-slate-500">-</span>
+              </div>
+              <div class="flex items-center justify-between bg-navy-900/90 px-3 py-2 rounded-xl border border-slate-700/60">
+                <span class="text-xs font-bold text-white truncate pr-2">Runner-up A</span>
+                <span class="text-sm font-black text-slate-500">-</span>
+              </div>
+            </div>
+            <div class="mt-2.5 flex items-center justify-between text-[10px] text-slate-400">
+              <span>- • -</span>
+              <span class="text-emerald-400 font-semibold">Scheduled</span>
+            </div>
+          </div>
+        
+        </div>
+
+        <div class="space-y-8">
+          <h3 class="text-xs font-extrabold uppercase tracking-widest text-amber-400 text-center">Final &amp; Perebutan Juara 3</h3>
+          
+          <div onclick="openMatchModal('M16')" class="cursor-pointer bg-navy-800 hover:bg-navy-800/80 border border-amber-500/60 hover:border-amber-400 rounded-2xl p-4 shadow-xl transition">
+            <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider mb-2.5">
+              <span class="text-amber-400">🏆 GRAND FINAL KBI CUP 2026</span>
+              <div class="flex items-center gap-1.5">
+                <span class="text-slate-400">-</span>
+                
+              </div>
+            </div>
+            <div class="space-y-2">
+              <div class="flex items-center justify-between bg-navy-900/90 px-3 py-2 rounded-xl border border-slate-700/60">
+                <span class="text-xs font-bold text-white truncate pr-2">Pemenang SF 1</span>
+                <span class="text-sm font-black text-slate-500">-</span>
+              </div>
+              <div class="flex items-center justify-between bg-navy-900/90 px-3 py-2 rounded-xl border border-slate-700/60">
+                <span class="text-xs font-bold text-white truncate pr-2">Pemenang SF 2</span>
+                <span class="text-sm font-black text-slate-500">-</span>
+              </div>
+            </div>
+            <div class="mt-2.5 flex items-center justify-between text-[10px] text-slate-400">
+              <span>- • -</span>
+              <span class="text-emerald-400 font-semibold">Scheduled</span>
+            </div>
+          </div>
+        
+          
+          <div onclick="openMatchModal('M15')" class="cursor-pointer bg-navy-800 hover:bg-navy-800/80 border border-slate-700 hover:border-slate-500 rounded-2xl p-4 shadow-xl transition">
+            <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider mb-2.5">
+              <span class="text-amber-400">🥉 Perebutan Juara 3</span>
+              <div class="flex items-center gap-1.5">
+                <span class="text-slate-400">-</span>
+                
+              </div>
+            </div>
+            <div class="space-y-2">
+              <div class="flex items-center justify-between bg-navy-900/90 px-3 py-2 rounded-xl border border-slate-700/60">
+                <span class="text-xs font-bold text-white truncate pr-2">Kalah SF 1</span>
+                <span class="text-sm font-black text-slate-500">-</span>
+              </div>
+              <div class="flex items-center justify-between bg-navy-900/90 px-3 py-2 rounded-xl border border-slate-700/60">
+                <span class="text-xs font-bold text-white truncate pr-2">Kalah SF 2</span>
+                <span class="text-sm font-black text-slate-500">-</span>
+              </div>
+            </div>
+            <div class="mt-2.5 flex items-center justify-between text-[10px] text-slate-400">
+              <span>- • -</span>
+              <span class="text-emerald-400 font-semibold">Scheduled</span>
+            </div>
+          </div>
+        
+        </div>
+
+        <div class="flex flex-col items-center justify-center">
+          <div class="w-full bg-gradient-to-b from-amber-500/20 via-navy-800 to-navy-900 border border-amber-400/50 rounded-3xl p-6 text-center shadow-2xl">
+            <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-300 to-amber-600 text-navy-950 flex items-center justify-center mx-auto mb-3 shadow-lg shadow-amber-500/30 text-3xl">
+              <i class="fa-solid fa-trophy"></i>
+            </div>
+            <span class="text-[10px] font-extrabold uppercase tracking-widest text-amber-400">JUARA KBI CUP 2026</span>
+            <h4 class="text-lg font-black text-white mt-1">Menunggu Hasil Final</h4>
+            <p class="text-[11px] text-slate-400 mt-2">Piala Bergilir KBI CUP &amp; Medali Juara</p>
+          </div>
+        </div>
+      </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: DISIPLIN & KARTU -->
+    <section id="tab-cards" class="tab-content hidden space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 class="text-xl font-bold text-white">Disiplin, Kartu Kuning, Merah &amp; Pelanggaran</h2>
+          <p class="text-xs text-slate-400">Akumulasi 2 Kartu Kuning atau 1 Kartu Merah berstatus <span class="text-rose-400 font-semibold">SUSPENSI 1 LAGA</span>.</p>
+        </div>
+        <div class="relative w-full sm:w-64">
+          <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+          <input type="text" id="search-incident" oninput="renderCardsAndFouls()" placeholder="Cari pemain atau tim..." class="w-full pl-9 pr-3.5 py-2 rounded-xl bg-navy-800 border border-slate-700 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-emerald-500">
+        </div>
+      </div>
+
+      <div>
+        <h3 class="text-xs font-extrabold text-slate-400 uppercase tracking-wider mb-3">Rekap Kartu &amp; Pelanggaran Per Tim</h3>
+        <div id="team-discipline-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-3"><div class="col-span-full text-center py-6 bg-navy-800/50 rounded-2xl border border-slate-700/50 text-xs text-slate-400">Belum ada tim peserta terdaftar.</div></div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div class="lg:col-span-5 bg-navy-800/90 border border-slate-700/60 rounded-2xl overflow-hidden">
+          <div class="px-5 py-3.5 border-b border-slate-700/60 flex items-center justify-between">
+            <h3 class="font-bold text-white text-sm">Akumulasi Kartu Pemain</h3>
+            <span class="text-[11px] text-slate-400">Status Bermain</span>
+          </div>
+          <div id="player-cards-list" class="divide-y divide-slate-700/50 max-h-[480px] overflow-y-auto"><p class="text-xs text-slate-400 text-center py-8">Tidak ada data pemain ditemukan.</p></div>
+        </div>
+
+        <div class="lg:col-span-7 bg-navy-800/90 border border-slate-700/60 rounded-2xl overflow-hidden">
+          <div class="px-5 py-3.5 border-b border-slate-700/60 flex items-center justify-between">
+            <h3 class="font-bold text-white text-sm">Log Seluruh Kartu &amp; Pelanggaran</h3>
+            <span id="total-incidents-badge" class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-700 text-slate-200">0 Insiden</span>
+          </div>
+          <div id="incident-log-list" class="divide-y divide-slate-700/50 max-h-[480px] overflow-y-auto"><p class="text-xs text-slate-400 text-center py-8">Belum ada log insiden.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: PANEL PANITIA -->
+    <section id="tab-admin" class="tab-content hidden">
+      <!-- Login Gate -->
+      <div id="admin-login-box" class="max-w-md mx-auto my-8 bg-navy-800 border border-slate-700/70 rounded-3xl p-6 sm:p-8 shadow-2xl">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Akses Terbatas</span>
+          <button type="button" onclick="switchTab('matches')" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-navy-900 transition">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        <div class="w-12 h-12 rounded-2xl bg-amber-500/20 border border-amber-400/40 text-amber-400 flex items-center justify-center mx-auto mb-4 text-xl">
+          <i class="fa-solid fa-lock"></i>
+        </div>
+        <h2 class="text-xl font-extrabold text-center text-white">Autentikasi Panitia</h2>
+        <p class="text-xs text-slate-400 text-center mt-1 mb-6">Masukkan kredensial panitia KBI CUP 2026.</p>
+
+        <form onsubmit="handleAdminLogin(event)" class="space-y-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Username</label>
+            <input type="text" id="login-username" required="" autocomplete="off" placeholder="Masukkan username" class="w-full px-4 py-2.5 rounded-xl bg-navy-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Password</label>
+            <input type="password" id="login-password" required="" placeholder="••••••••" class="w-full px-4 py-2.5 rounded-xl bg-navy-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-500">
+          </div>
+          <button type="submit" id="btn-login-submit" class="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-navy-950 font-bold text-sm shadow-lg shadow-emerald-500/20 transition">
+            Masuk
+          </button>
+        </form>
+      </div>
+
+      <!-- Admin Dashboard -->
+      <div id="admin-dashboard" class="hidden space-y-6">
+        <div class="bg-navy-800 border border-slate-700/70 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-lg">
+              <i class="fa-solid fa-shield-halved"></i>
+            </div>
+            <div>
+              <h2 class="text-base font-bold text-white">Panel Panitia — <span id="admin-user-label" class="text-emerald-400">Admin</span></h2>
+              <p class="text-xs text-slate-400">Kelola koneksi Supabase, undian grup, jadwal manual, dan kartu pelanggaran.</p>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="downloadVercelSupabaseZip()" class="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-400 border border-amber-500/30 text-xs font-bold transition">
+              <i class="fa-solid fa-file-zipper mr-1"></i> Export ZIP
+            </button>
+            <button onclick="resetTournamentData()" class="px-3.5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-xs font-semibold text-white transition">
+              <i class="fa-solid fa-rotate-left mr-1"></i> Reset Turnamen
+            </button>
+            <button onclick="handleAdminLogout()" class="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border border-rose-500/30 text-xs font-semibold transition">
+              <i class="fa-solid fa-right-from-bracket mr-1"></i> Keluar
+            </button>
+          </div>
+        </div>
+
+        <!-- Admin Sub-Tabs -->
+        <div class="flex items-center gap-2 overflow-x-auto pb-1">
+          <button onclick="switchAdminSubTab('drawing')" data-admintab="drawing" class="admin-sub-btn px-4 py-2 rounded-xl text-xs font-bold bg-amber-500 text-navy-950 whitespace-nowrap transition">
+            <i class="fa-solid fa-shuffle mr-1.5"></i> 1. Pengocokan Tim (Drawing Grup)
+          </button>
+          <button onclick="switchAdminSubTab('manual')" data-admintab="manual" class="admin-sub-btn px-4 py-2 rounded-xl text-xs font-bold bg-navy-800 text-slate-300 hover:bg-slate-700 whitespace-nowrap transition">
+            <i class="fa-solid fa-pen-to-square mr-1.5"></i> 2. Edit Manual Pertandingan &amp; Kartu
+          </button>
+          <button onclick="switchAdminSubTab('supabase')" data-admintab="supabase" class="admin-sub-btn px-4 py-2 rounded-xl text-xs font-bold bg-navy-800 text-slate-300 hover:bg-slate-700 whitespace-nowrap transition">
+            <i class="fa-solid fa-database mr-1.5"></i> 3. Koneksi Supabase &amp; SQL Schema
+          </button>
+        </div>
+
+        <!-- SUB-TAB 1: PENGOCOKAN TIM -->
+        <div id="admin-sub-drawing" class="admin-sub-content bg-navy-800/90 border border-slate-700/60 rounded-2xl p-5 sm:p-6 space-y-6">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-700/60 pb-5">
+            <div>
+              <h3 class="text-lg font-extrabold text-white">Pengocokan 8 Tim ke Grup A &amp; Grup B</h3>
+              <p class="text-xs text-slate-400 mt-0.5">Isi nama 8 tim peserta, lalu tekan <strong class="text-amber-400">Mulai Pengocokan Grup</strong> untuk membagi 2 grup &amp; membuat 12 jadwal setengah kompetisi.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button onclick="saveTeamNamesOnly()" class="px-4 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold transition">
+                Simpan Nama Tim
+              </button>
+              <button id="btn-start-drawing" onclick="startTeamDrawing()" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-navy-950 text-xs font-extrabold shadow-lg shadow-amber-500/25 flex items-center gap-2 transition">
+                <i class="fa-solid fa-dice"></i>
+                Mulai Pengocokan Grup
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-3">Input Nama 8 Tim Peserta KBI CUP 2026</label>
+            <div id="team-inputs-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2">
+            <div class="bg-navy-900/90 border border-emerald-500/30 rounded-2xl p-4">
+              <div class="flex items-center justify-between mb-3">
+                <span class="px-3 py-1 rounded-lg bg-emerald-500/20 text-emerald-400 font-extrabold text-xs">GRUP A (4 TIM)</span>
+                <span class="text-[11px] text-slate-400">6 Laga Setengah Kompetisi</span>
+              </div>
+              <div id="draw-result-a" class="space-y-2"></div>
+            </div>
+
+            <div class="bg-navy-900/90 border border-amber-500/30 rounded-2xl p-4">
+              <div class="flex items-center justify-between mb-3">
+                <span class="px-3 py-1 rounded-lg bg-amber-500/20 text-amber-400 font-extrabold text-xs">GRUP B (4 TIM)</span>
+                <span class="text-[11px] text-slate-400">6 Laga Setengah Kompetisi</span>
+              </div>
+              <div id="draw-result-b" class="space-y-2"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SUB-TAB 2: EDIT MANUAL PERTANDINGAN -->
+        <div id="admin-sub-manual" class="admin-sub-content hidden bg-navy-800/90 border border-slate-700/60 rounded-2xl p-5 sm:p-6 space-y-4">
+          <div>
+            <h3 class="text-lg font-extrabold text-white">Edit Manual per Pertandingan (Custom Edit)</h3>
+            <p class="text-xs text-slate-400">Atur tanggal, jam kick-off, lapangan, status laga, skor, serta kartu kuning/merah &amp; pelanggaran.</p>
+          </div>
+          <div id="admin-matches-grid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+        </div>
+
+        <!-- SUB-TAB 3: KONFIGURASI SUPABASE & DEPLOY VERCEL -->
+        <div id="admin-sub-supabase" class="admin-sub-content hidden bg-navy-800/90 border border-slate-700/60 rounded-2xl p-5 sm:p-6 space-y-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-700/60 pb-4">
+            <div>
+              <h3 class="text-lg font-extrabold text-white">Konfigurasi Database Supabase &amp; Deploy Vercel</h3>
+              <p class="text-xs text-slate-400 mt-0.5">Masukkan Project URL dan Anon Public Key Supabase Anda (atau langsung tempel di konstanta <code class="text-emerald-400">SUPABASE_URL</code> &amp; <code class="text-emerald-400">SUPABASE_ANON_KEY</code> sebelum export ZIP).</p>
+            </div>
+            <button onclick="downloadVercelSupabaseZip()" class="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-navy-950 font-extrabold text-xs shrink-0 transition">
+              <i class="fa-solid fa-file-zipper mr-1.5"></i> Download Paket ZIP Siap Vercel
+            </button>
+          </div>
+
+          <form onsubmit="handleSaveSupabaseConfig(event)" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">Supabase Project URL</label>
+              <input type="url" id="cfg-sb-url" placeholder="https://xxxxxxxxxxxx.supabase.co" class="w-full px-3.5 py-2.5 rounded-xl bg-navy-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500">
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">Supabase Anon Public Key</label>
+              <input type="text" id="cfg-sb-key" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..." class="w-full px-3.5 py-2.5 rounded-xl bg-navy-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500">
+            </div>
+            <div class="md:col-span-2 flex flex-wrap items-center gap-2.5">
+              <button type="submit" class="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-navy-950 font-extrabold text-xs transition">
+                Hubungkan &amp; Simpan Konfigurasi Supabase
+              </button>
+              <button type="button" onclick="disconnectSupabaseConfig()" class="px-4 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-semibold text-xs transition">
+                Putuskan (Gunakan Local)
+              </button>
+            </div>
+          </form>
+
+          <div class="bg-navy-950 border border-slate-800 rounded-2xl p-4 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-amber-400"><i class="fa-solid fa-code mr-1"></i> SQL Schema Supabase (Jalankan di SQL Editor Supabase)</span>
+              <button type="button" onclick="copySupabaseSQL()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-emerald-400 transition">
+                Salin SQL
+              </button>
+            </div>
+            <pre id="sql-preview-box" class="text-[11px] text-slate-300 overflow-x-auto max-h-56 leading-relaxed font-mono">-- Jalankan skrip ini di SQL Editor Supabase Anda
+CREATE TABLE IF NOT EXISTS public.kbi_users (
+  id SERIAL PRIMARY KEY,
+  username TEXT UNIQUE NOT NULL,
+  password TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'Admin',
+  nama_lengkap TEXT NOT NULL
+);
+
+INSERT INTO public.kbi_users (username, password, role, nama_lengkap)
+VALUES
+  ('admin', 'KangAI', 'Admin', 'Administrator KBI CUP'),
+  ('operator', 'KangAI', 'Operator', 'Operator Pertandingan')
+ON CONFLICT (username) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS public.kbi_teams (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  group_name TEXT NOT NULL DEFAULT 'Belum Diundi',
+  color TEXT NOT NULL DEFAULT '#10B981',
+  sort_order INT NOT NULL DEFAULT 1
+);
+
+INSERT INTO public.kbi_teams (id, name, group_name, color, sort_order) VALUES
+  ('T01', '', 'Belum Diundi', '#10B981', 1),
+  ('T02', '', 'Belum Diundi', '#3B82F6', 2),
+  ('T03', '', 'Belum Diundi', '#F59E0B', 3),
+  ('T04', '', 'Belum Diundi', '#EF4444', 4),
+  ('T05', '', 'Belum Diundi', '#8B5CF6', 5),
+  ('T06', '', 'Belum Diundi', '#06B6D4', 6),
+  ('T07', '', 'Belum Diundi', '#EC4899', 7),
+  ('T08', '', 'Belum Diundi', '#F97316', 8)
+ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS public.kbi_matches (
+  id TEXT PRIMARY KEY,
+  phase TEXT NOT NULL,
+  match_date TEXT NOT NULL,
+  match_time TEXT NOT NULL,
+  venue TEXT NOT NULL,
+  home_team TEXT NOT NULL,
+  away_team TEXT NOT NULL,
+  score_home INT NOT NULL DEFAULT 0,
+  score_away INT NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'Scheduled'
+);
+
+CREATE TABLE IF NOT EXISTS public.kbi_incidents (
+  id TEXT PRIMARY KEY,
+  match_id TEXT NOT NULL,
+  team TEXT NOT NULL,
+  player TEXT NOT NULL,
+  jersey_number INT NOT NULL DEFAULT 1,
+  incident_type TEXT NOT NULL,
+  minute INT NOT NULL DEFAULT 1,
+  note TEXT NOT NULL DEFAULT ''
+);
+
+-- Aktifkan RLS &amp; Kebijakan Akses Publik/Aplikasi
+ALTER TABLE public.kbi_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.kbi_teams ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.kbi_matches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.kbi_incidents ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow all kbi_users" ON public.kbi_users;
+CREATE POLICY "Allow all kbi_users" ON public.kbi_users FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow all kbi_teams" ON public.kbi_teams;
+CREATE POLICY "Allow all kbi_teams" ON public.kbi_teams FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow all kbi_matches" ON public.kbi_matches;
+CREATE POLICY "Allow all kbi_matches" ON public.kbi_matches FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow all kbi_incidents" ON public.kbi_incidents;
+CREATE POLICY "Allow all kbi_incidents" ON public.kbi_incidents FOR ALL USING (true) WITH CHECK (true);</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Subtle Footer -->
+  <footer class="max-w-7xl w-full mx-auto px-4 pt-2 pb-6 flex items-center justify-between text-[11px] text-slate-500/80 border-t border-slate-800/60">
+    <span>© 2026 KBI CUP • Vercel + Supabase Edition</span>
+    <button onclick="openSecretAdminLogin()" class="p-1.5 rounded-lg text-slate-600/50 hover:text-slate-400 transition" aria-label="Akses Internal" title="•">
+      <i class="fa-solid fa-lock text-[10px]"></i>
+    </button>
+  </footer>
+
+  <!-- MOBILE BOTTOM NAVIGATION BAR -->
+  <nav class="md:hidden fixed bottom-0 inset-x-0 z-40 bg-navy-950/95 backdrop-blur-lg border-t border-slate-800 px-1 py-1.5">
+    <div id="mobile-nav-grid" class="grid grid-cols-4 gap-1">
+      <button onclick="switchTab('matches')" data-nav="matches" class="nav-btn-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-bold bg-emerald-500/15 text-emerald-400 transition">
+        <i class="fa-regular fa-calendar-days text-base mb-0.5"></i>
+        <span>Jadwal</span>
+      </button>
+      <button onclick="switchTab('standings')" data-nav="standings" class="nav-btn-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-semibold text-slate-400 hover:text-slate-200 transition">
+        <i class="fa-solid fa-table-list text-base mb-0.5"></i>
+        <span>Klasemen</span>
+      </button>
+      <button onclick="switchTab('bracket')" data-nav="bracket" class="nav-btn-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-semibold text-slate-400 hover:text-slate-200 transition">
+        <i class="fa-solid fa-sitemap text-base mb-0.5"></i>
+        <span>Bagan</span>
+      </button>
+      <button onclick="switchTab('cards')" data-nav="cards" class="nav-btn-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-semibold text-slate-400 hover:text-slate-200 transition">
+        <i class="fa-solid fa-square text-amber-400 text-base mb-0.5"></i>
+        <span>Kartu</span>
+      </button>
+      <button id="mobile-nav-admin" onclick="switchTab('admin')" data-nav="admin" class="nav-btn-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-semibold text-slate-400 hover:text-slate-200 transition">
+        <i class="fa-solid fa-user-shield text-base mb-0.5"></i>
+        <span>Panitia</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- MODAL 1: DETAIL PERTANDINGAN -->
+  <div id="match-detail-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-navy-800 border border-slate-700 rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl">
+      <div class="px-5 py-4 bg-navy-900 border-b border-slate-700/70 flex items-center justify-between">
+        <div>
+          <span id="modal-match-phase" class="text-[11px] font-bold uppercase tracking-wider text-emerald-400">GRUP A</span>
+          <p id="modal-match-meta" class="text-xs text-slate-400">Tanggal • Jam • Lapangan</p>
+        </div>
+        <button onclick="closeMatchModal()" class="p-2 rounded-xl bg-navy-800 text-slate-400 hover:text-white">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-5">
+        <div class="bg-navy-900/90 border border-slate-700/60 rounded-2xl p-4 flex items-center justify-between gap-2">
+          <div class="flex-1 text-center">
+            <div id="modal-home-badge" class="w-12 h-12 rounded-2xl mx-auto mb-2 flex items-center justify-center font-black text-sm text-white shadow-md">H</div>
+            <p id="modal-home-name" class="text-xs sm:text-sm font-bold text-white leading-tight">Tim Home</p>
+          </div>
+          <div class="px-3 text-center">
+            <div id="modal-match-score" class="text-2xl sm:text-3xl font-black text-white tracking-wider">0 - 0</div>
+            <span id="modal-match-status" class="inline-block mt-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-700 text-slate-300">Scheduled</span>
+          </div>
+          <div class="flex-1 text-center">
+            <div id="modal-away-badge" class="w-12 h-12 rounded-2xl mx-auto mb-2 flex items-center justify-center font-black text-sm text-white shadow-md">A</div>
+            <p id="modal-away-name" class="text-xs sm:text-sm font-bold text-white leading-tight">Tim Away</p>
+          </div>
+        </div>
+
+        <div id="modal-admin-edit-bar" class="hidden">
+          <button id="btn-open-custom-edit-from-detail" class="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-navy-950 font-extrabold text-xs shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2 transition">
+            <i class="fa-solid fa-pen-to-square"></i> Edit Manual Jadwal, Skor &amp; Kartu Laga Ini
+          </button>
+        </div>
+
+        <div>
+          <h4 class="text-xs font-bold text-slate-300 uppercase tracking-wider mb-2.5">Catatan Kartu Kuning, Merah &amp; Pelanggaran</h4>
+          <div id="modal-incidents-list" class="space-y-2 max-h-56 overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: EDIT MANUAL PER PERTANDINGAN -->
+  <div id="custom-edit-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+    <div class="bg-navy-800 border border-slate-700 rounded-3xl max-w-2xl w-full overflow-hidden shadow-2xl my-auto">
+      <div class="px-5 py-4 bg-navy-900 border-b border-slate-700/70 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <span class="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center text-sm">
+            <i class="fa-solid fa-sliders"></i>
+          </span>
+          <div>
+            <h3 class="text-sm sm:text-base font-extrabold text-white">Edit Manual Pertandingan — <span id="ce-match-id-label" class="text-amber-400">M01</span></h3>
+            <p id="ce-match-phase-label" class="text-[11px] text-slate-400">Grup A • Setengah Kompetisi</p>
+          </div>
+        </div>
+        <button onclick="closeCustomEditModal()" class="p-2 rounded-xl bg-navy-800 text-slate-400 hover:text-white">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-5 max-h-[82vh] overflow-y-auto">
+        <form onsubmit="handleSaveCustomMatch(event)" class="space-y-4">
+          <input type="hidden" id="ce-match-id">
+
+          <div id="ce-knockout-selector" class="hidden grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-navy-900/90 border border-purple-500/30">
+            <div>
+              <label class="block text-[11px] font-bold text-purple-300 mb-1">Tim Home (Fase Gugur)</label>
+              <select id="ce-home-team" onchange="syncCustomEditTeamLabels()" class="w-full px-3 py-2 rounded-xl bg-navy-800 border border-slate-700 text-xs text-white"></select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-purple-300 mb-1">Tim Away (Fase Gugur)</label>
+              <select id="ce-away-team" onchange="syncCustomEditTeamLabels()" class="w-full px-3 py-2 rounded-xl bg-navy-800 border border-slate-700 text-xs text-white"></select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3 items-center bg-navy-900 border border-slate-700/70 p-4 rounded-2xl">
+            <div class="text-center">
+              <p id="ce-home-label" class="text-xs font-extrabold text-white truncate mb-2">Home Team</p>
+              <input type="number" id="ce-score-home" min="0" max="99" required="" class="w-20 mx-auto text-center text-2xl font-black py-2 rounded-xl bg-navy-800 border border-slate-600 text-emerald-400 focus:outline-none focus:border-emerald-500">
+            </div>
+            <div class="text-center">
+              <p id="ce-away-label" class="text-xs font-extrabold text-white truncate mb-2">Away Team</p>
+              <input type="number" id="ce-score-away" min="0" max="99" required="" class="w-20 mx-auto text-center text-2xl font-black py-2 rounded-xl bg-navy-800 border border-slate-600 text-amber-400 focus:outline-none focus:border-amber-500">
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1">Tanggal Pertandingan</label>
+              <input type="text" id="ce-date" required="" placeholder="12/20/2026" class="w-full px-3.5 py-2 rounded-xl bg-navy-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500">
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1">Jam Kick-Off</label>
+              <input type="text" id="ce-time" required="" placeholder="08:00 WIB" class="w-full px-3.5 py-2 rounded-xl bg-navy-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500">
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1">Nama Lapangan / Venue</label>
+              <input type="text" id="ce-venue" required="" placeholder="Lapangan Utama KBI" class="w-full px-3.5 py-2 rounded-xl bg-navy-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500">
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1">Status Pertandingan</label>
+              <select id="ce-status" class="w-full px-3.5 py-2 rounded-xl bg-navy-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500">
+                <option value="Scheduled">Akan Datang (Scheduled)</option>
+                <option value="Live">Sedang Berlangsung (Live)</option>
+                <option value="Finished">Selesai (Finished)</option>
+              </select>
+            </div>
+          </div>
+
+          <button type="submit" id="btn-ce-save-match" class="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-navy-950 font-extrabold text-xs shadow-lg shadow-emerald-500/20 transition">
+            <i class="fa-solid fa-floppy-disk mr-1.5"></i> Simpan Jadwal &amp; Skor Pertandingan
+          </button>
+        </form>
+
+        <div class="border-t border-slate-700/70 pt-4 space-y-3">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-amber-400">
+            <i class="fa-solid fa-square mr-1"></i> Tambah / Kelola Kartu &amp; Pelanggaran Laga Ini
+          </h4>
+
+          <form onsubmit="handleAddIncidentInModal(event)" class="bg-navy-900/90 border border-slate-700/70 rounded-2xl p-3.5 space-y-3">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-400 mb-1">Tim</label>
+                <select id="ce-inc-team" class="w-full px-2.5 py-2 rounded-xl bg-navy-800 border border-slate-700 text-xs text-white"></select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-400 mb-1">Nama Pemain</label>
+                <input type="text" id="ce-inc-player" required="" placeholder="Nama pemain..." class="w-full px-2.5 py-2 rounded-xl bg-navy-800 border border-slate-700 text-xs text-white">
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-400 mb-1">No.</label>
+                  <input type="number" id="ce-inc-number" min="1" max="99" required="" placeholder="10" class="w-full px-2 py-2 rounded-xl bg-navy-800 border border-slate-700 text-xs text-white">
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-400 mb-1">Menit</label>
+                  <input type="number" id="ce-inc-minute" min="1" max="130" required="" placeholder="35" class="w-full px-2 py-2 rounded-xl bg-navy-800 border border-slate-700 text-xs text-white">
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-400 mb-1">Jenis Insiden</label>
+                <select id="ce-inc-type" class="w-full px-2.5 py-2 rounded-xl bg-navy-800 border border-slate-700 text-xs text-white">
+                  <option value="Kartu Kuning">🟨 Kartu Kuning</option>
+                  <option value="Kartu Merah">🟥 Kartu Merah</option>
+                  <option value="Pelanggaran">⚠️ Pelanggaran</option>
+                </select>
+              </div>
+              <div class="sm:col-span-2 flex gap-2 items-end">
+                <div class="flex-1">
+                  <label class="block text-[11px] font-semibold text-slate-400 mb-1">Keterangan</label>
+                  <input type="text" id="ce-inc-note" required="" placeholder="Contoh: Tekel terlambat" class="w-full px-2.5 py-2 rounded-xl bg-navy-800 border border-slate-700 text-xs text-white">
+                </div>
+                <button type="submit" id="btn-ce-add-inc" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-navy-950 font-extrabold text-xs shrink-0 transition">
+                  + Catat
+                </button>
+              </div>
+            </div>
+          </form>
+
+          <div id="ce-incidents-list" class="space-y-2 max-h-44 overflow-y-auto"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed top-20 right-4 z-50 space-y-2 pointer-events-none"></div>
+
+  <!-- =================================================================== -->
+  <!-- APPLICATION JAVASCRIPT (VERCEL + SUPABASE) -->
+  <!-- =================================================================== -->
+  <script>
+    // =========================================================================
+    // 1. KONFIGURASI SUPABASE (ISI LANGSUNG DI SINI SEBELUM DEPLOY KE VERCEL)
+    // =========================================================================
+    const SUPABASE_URL = 'https://YOUR_PROJECT_ID.supabase.co';
+    const SUPABASE_ANON_KEY = 'YOUR_SUPABASE_ANON_KEY';
+
+    let supabaseClient = null;
+
+    function getActiveSupabaseConfig() {
+      const savedUrl = localStorage.getItem('kbi_sb_url');
+      const savedKey = localStorage.getItem('kbi_sb_key');
+      const url = (savedUrl && savedUrl.startsWith('http')) ? savedUrl : SUPABASE_URL;
+      const key = (savedKey && savedKey.length > 20) ? savedKey : SUPABASE_ANON_KEY;
+      const isConfigured = url.startsWith('https://') && !url.includes('YOUR_PROJECT_ID') && key.length > 20 && !key.includes('YOUR_SUPABASE');
+      return { url, key, isConfigured };
+    }
+
+    function initSupabaseClient() {
+      const cfg = getActiveSupabaseConfig();
+      const badge = document.getElementById('db-status-badge');
+      if (cfg.isConfigured && typeof window.supabase !== 'undefined') {
+        try {
+          supabaseClient = window.supabase.createClient(cfg.url, cfg.key);
+          if (badge) {
+            badge.textContent = 'SUPABASE';
+            badge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+          }
+          return true;
+        } catch (e) {
+          supabaseClient = null;
+        }
+      }
+      supabaseClient = null;
+      if (badge) {
+        badge.textContent = 'LOCAL';
+        badge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700';
+      }
+      return false;
+    }
+
+    // =========================================================================
+    // 2. STRUKTUR AWAL BERSIH (TANPA MOCKUP DATA)
+    // =========================================================================
+    const TEAM_COLORS = [
+      '#10B981', '#3B82F6', '#F59E0B', '#EF4444',
+      '#8B5CF6', '#06B6D4', '#EC4899', '#F97316'
+    ];
+
+    const DEFAULT_TOURNAMENT_DATA = {
+      teams: [
+        { id: 'T01', name: '', group: 'Belum Diundi', color: '#10B981' },
+        { id: 'T02', name: '', group: 'Belum Diundi', color: '#3B82F6' },
+        { id: 'T03', name: '', group: 'Belum Diundi', color: '#F59E0B' },
+        { id: 'T04', name: '', group: 'Belum Diundi', color: '#EF4444' },
+        { id: 'T05', name: '', group: 'Belum Diundi', color: '#8B5CF6' },
+        { id: 'T06', name: '', group: 'Belum Diundi', color: '#06B6D4' },
+        { id: 'T07', name: '', group: 'Belum Diundi', color: '#EC4899' },
+        { id: 'T08', name: '', group: 'Belum Diundi', color: '#F97316' }
+      ],
+      matches: [],
+      incidents: []
+    };
+
+    const SUPABASE_SCHEMA_SQL = `-- Jalankan skrip ini di SQL Editor Supabase Anda
+CREATE TABLE IF NOT EXISTS public.kbi_users (
+  id SERIAL PRIMARY KEY,
+  username TEXT UNIQUE NOT NULL,
+  password TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'Admin',
+  nama_lengkap TEXT NOT NULL
+);
+
+INSERT INTO public.kbi_users (username, password, role, nama_lengkap)
+VALUES
+  ('admin', 'KangAI', 'Admin', 'Administrator KBI CUP'),
+  ('operator', 'KangAI', 'Operator', 'Operator Pertandingan')
+ON CONFLICT (username) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS public.kbi_teams (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  group_name TEXT NOT NULL DEFAULT 'Belum Diundi',
+  color TEXT NOT NULL DEFAULT '#10B981',
+  sort_order INT NOT NULL DEFAULT 1
+);
+
+INSERT INTO public.kbi_teams (id, name, group_name, color, sort_order) VALUES
+  ('T01', '', 'Belum Diundi', '#10B981', 1),
+  ('T02', '', 'Belum Diundi', '#3B82F6', 2),
+  ('T03', '', 'Belum Diundi', '#F59E0B', 3),
+  ('T04', '', 'Belum Diundi', '#EF4444', 4),
+  ('T05', '', 'Belum Diundi', '#8B5CF6', 5),
+  ('T06', '', 'Belum Diundi', '#06B6D4', 6),
+  ('T07', '', 'Belum Diundi', '#EC4899', 7),
+  ('T08', '', 'Belum Diundi', '#F97316', 8)
+ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS public.kbi_matches (
+  id TEXT PRIMARY KEY,
+  phase TEXT NOT NULL,
+  match_date TEXT NOT NULL,
+  match_time TEXT NOT NULL,
+  venue TEXT NOT NULL,
+  home_team TEXT NOT NULL,
+  away_team TEXT NOT NULL,
+  score_home INT NOT NULL DEFAULT 0,
+  score_away INT NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'Scheduled'
+);
+
+CREATE TABLE IF NOT EXISTS public.kbi_incidents (
+  id TEXT PRIMARY KEY,
+  match_id TEXT NOT NULL,
+  team TEXT NOT NULL,
+  player TEXT NOT NULL,
+  jersey_number INT NOT NULL DEFAULT 1,
+  incident_type TEXT NOT NULL,
+  minute INT NOT NULL DEFAULT 1,
+  note TEXT NOT NULL DEFAULT ''
+);
+
+-- Aktifkan RLS & Kebijakan Akses Publik/Aplikasi
+ALTER TABLE public.kbi_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.kbi_teams ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.kbi_matches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.kbi_incidents ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow all kbi_users" ON public.kbi_users;
+CREATE POLICY "Allow all kbi_users" ON public.kbi_users FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow all kbi_teams" ON public.kbi_teams;
+CREATE POLICY "Allow all kbi_teams" ON public.kbi_teams FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow all kbi_matches" ON public.kbi_matches;
+CREATE POLICY "Allow all kbi_matches" ON public.kbi_matches FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow all kbi_incidents" ON public.kbi_incidents;
+CREATE POLICY "Allow all kbi_incidents" ON public.kbi_incidents FOR ALL USING (true) WITH CHECK (true);`;
+
+    let appState = {
+      teams: [],
+      matches: [],
+      incidents: [],
+      currentTab: 'matches',
+      currentFilter: 'ALL',
+      currentAdminSubTab: 'drawing',
+      isAdminLoggedIn: false,
+      adminUser: null,
+      adminRole: null
+    };
+
+    // =========================================================================
+    // 3. SECRET ADMIN ACCESS & INITIALIZATION
+    // =========================================================================
+    let brandTapCount = 0;
+    let brandTapTimer = null;
+
+    function handleSecretBrandTap() {
+      switchTab('matches');
+      brandTapCount++;
+      clearTimeout(brandTapTimer);
+      if (brandTapCount >= 3) {
+        brandTapCount = 0;
+        openSecretAdminLogin();
+      } else {
+        brandTapTimer = setTimeout(() => { brandTapCount = 0; }, 700);
+      }
+    }
+
+    function openSecretAdminLogin() {
+      switchTab('admin');
+      if (!appState.isAdminLoggedIn) {
+        const userInp = document.getElementById('login-username');
+        if (userInp) setTimeout(() => userInp.focus(), 80);
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      if (typeof lucide !== 'undefined') lucide.createIcons();
+      const sqlBox = document.getElementById('sql-preview-box');
+      if (sqlBox) sqlBox.textContent = SUPABASE_SCHEMA_SQL;
+
+      const cfg = getActiveSupabaseConfig();
+      const urlInp = document.getElementById('cfg-sb-url');
+      const keyInp = document.getElementById('cfg-sb-key');
+      if (urlInp && !cfg.url.includes('YOUR_PROJECT_ID')) urlInp.value = cfg.url;
+      if (keyInp && !cfg.key.includes('YOUR_SUPABASE')) keyInp.value = cfg.key;
+
+      initSupabaseClient();
+      restoreAdminSession();
+      loadInitialData();
+      switchTab('matches');
+    });
+
+    async function loadInitialData() {
+      if (supabaseClient) {
+        await fetchFromSupabase();
+      } else {
+        loadFromLocalFallback();
+      }
+    }
+
+    function loadFromLocalFallback() {
+      const saved = localStorage.getItem('kbi_cup_2026_vercel_v1');
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          appState.teams = Array.isArray(parsed.teams) && parsed.teams.length === 8
+            ? parsed.teams
+            : JSON.parse(JSON.stringify(DEFAULT_TOURNAMENT_DATA.teams));
+          appState.matches = Array.isArray(parsed.matches) ? parsed.matches : [];
+          appState.incidents = Array.isArray(parsed.incidents) ? parsed.incidents : [];
+        } catch (e) {
+          resetToDefaultInMemory();
+        }
+      } else {
+        resetToDefaultInMemory();
+        saveLocalFallback();
+      }
+      renderEverything();
+    }
+
+    function resetToDefaultInMemory() {
+      appState.teams = JSON.parse(JSON.stringify(DEFAULT_TOURNAMENT_DATA.teams));
+      appState.matches = [];
+      appState.incidents = [];
+    }
+
+    function saveLocalFallback() {
+      try {
+        localStorage.setItem('kbi_cup_2026_vercel_v1', JSON.stringify({
+          teams: appState.teams,
+          matches: appState.matches,
+          incidents: appState.incidents
+        }));
+      } catch (e) {}
+    }
+
+    async function fetchFromSupabase() {
+      if (!supabaseClient) {
+        loadFromLocalFallback();
+        return;
+      }
+      const icon = document.getElementById('sync-icon');
+      if (icon) icon.classList.add('fa-spin');
+
+      try {
+        const [teamsRes, matchesRes, incRes] = await Promise.all([
+          supabaseClient.from('kbi_teams').select('*').order('sort_order', { ascending: true }),
+          supabaseClient.from('kbi_matches').select('*').order('id', { ascending: true }),
+          supabaseClient.from('kbi_incidents').select('*')
+        ]);
+
+        if (teamsRes.error) throw teamsRes.error;
+        if (matchesRes.error) throw matchesRes.error;
+        if (incRes.error) throw incRes.error;
+
+        const mappedTeams = (teamsRes.data || []).map((r, i) => ({
+          id: r.id,
+          name: r.name || '',
+          group: r.group_name || 'Belum Diundi',
+          color: r.color || TEAM_COLORS[i % TEAM_COLORS.length]
+        }));
+
+        appState.teams = mappedTeams.length === 8
+          ? mappedTeams
+          : DEFAULT_TOURNAMENT_DATA.teams.map((slot, i) => mappedTeams[i] || slot);
+
+        appState.matches = (matchesRes.data || []).map((r) => ({
+          id: r.id,
+          phase: r.phase,
+          date: r.match_date,
+          time: r.match_time,
+          venue: r.venue,
+          home: r.home_team,
+          away: r.away_team,
+          scoreHome: Number(r.score_home) || 0,
+          scoreAway: Number(r.score_away) || 0,
+          status: r.status || 'Scheduled'
+        }));
+
+        appState.incidents = (incRes.data || []).map((r) => ({
+          id: r.id,
+          matchId: r.match_id,
+          team: r.team,
+          player: r.player,
+          number: Number(r.jersey_number) || 1,
+          type: r.incident_type,
+          minute: Number(r.minute) || 1,
+          note: r.note || ''
+        }));
+
+        saveLocalFallback();
+        renderEverything();
+      } catch (err) {
+        showToast('Gagal memuat dari Supabase: ' + err.message, 'error');
+        loadFromLocalFallback();
+      } finally {
+        if (icon) icon.classList.remove('fa-spin');
+      }
+    }
+
+    async function refreshAllData() {
+      if (supabaseClient) {
+        await fetchFromSupabase();
+        showToast('Data tersinkronisasi dengan Supabase.', 'success');
+      } else {
+        loadFromLocalFallback();
+        showToast('Data lokal diperbarui.', 'info');
+      }
+    }
+
+    // =========================================================================
+    // 4. SUPABASE CONFIG & ZIP EXPORT GENERATOR
+    // =========================================================================
+    async function handleSaveSupabaseConfig(e) {
+      e.preventDefault();
+      const url = document.getElementById('cfg-sb-url').value.trim();
+      const key = document.getElementById('cfg-sb-key').value.trim();
+      if (!url.startsWith('https://') || key.length < 20) {
+        showToast('Masukkan Supabase URL dan Anon Public Key yang valid.', 'warning');
+        return;
+      }
+      localStorage.setItem('kbi_sb_url', url);
+      localStorage.setItem('kbi_sb_key', key);
+      if (initSupabaseClient()) {
+        await fetchFromSupabase();
+        showToast('Terhubung ke Supabase!', 'success');
+      }
+    }
+
+    function disconnectSupabaseConfig() {
+      localStorage.removeItem('kbi_sb_url');
+      localStorage.removeItem('kbi_sb_key');
+      document.getElementById('cfg-sb-url').value = '';
+      document.getElementById('cfg-sb-key').value = '';
+      initSupabaseClient();
+      loadFromLocalFallback();
+      showToast('Koneksi Supabase diputus, beralih ke mode lokal.', 'info');
+    }
+
+    function copySupabaseSQL() {
+      navigator.clipboard.writeText(SUPABASE_SCHEMA_SQL)
+        .then(() => showToast('Skrip SQL Supabase berhasil disalin!', 'success'))
+        .catch(() => showToast('Gagal menyalin otomatis, silakan blok manual.', 'warning'));
+    }
+
+    async function downloadVercelSupabaseZip() {
+      if (typeof JSZip === 'undefined') {
+        showToast('Library JSZip belum siap, coba beberapa detik lagi.', 'warning');
+        return;
+      }
+      try {
+        const zip = new JSZip();
+        const cfg = getActiveSupabaseConfig();
+
+        // Ambil source HTML penuh dan sisipkan kredensial Supabase aktif jika sudah diisi di panel
+        let htmlSource = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+        if (cfg.isConfigured) {
+          htmlSource = htmlSource
+            .replace("const SUPABASE_URL = 'https://YOUR_PROJECT_ID.supabase.co';", `const SUPABASE_URL = '${cfg.url}';`)
+            .replace("const SUPABASE_ANON_KEY = 'YOUR_SUPABASE_ANON_KEY';", `const SUPABASE_ANON_KEY = '${cfg.key}';`);
+        }
+
+        const vercelJson = JSON.stringify({
+          version: 2,
+          cleanUrls: true,
+          rewrites: [{ source: "/(.*)", destination: "/index.html" }]
+        }, null, 2);
+
+        const readmeMd = `# KBI CUP 2026 — Tournament Web App (Vercel + Supabase)
+
+## Langkah 1: Setup Database Supabase
+1. Buka proyek Anda di https://supabase.com/dashboard
+2. Masuk ke menu **SQL Editor** -> **New Query**
+3. Salin seluruh isi file \`supabase_schema.sql\` dan klik **Run**.
+4. Buka menu **Project Settings** -> **API**, lalu salin:
+   - **Project URL**
+   - **anon public key**
+
+## Langkah 2: Hubungkan Kredensial
+- Anda dapat mengisi \`SUPABASE_URL\` dan \`SUPABASE_ANON_KEY\` langsung di bagian atas \`<script>\` pada file \`index.html\`, **ATAU**
+- Setelah deploy ke Vercel, buka aplikasi -> klik 3x logo **KBI CUP 2026** (atau ikon gembok di footer) -> login panitia -> buka tab **3. Koneksi Supabase & SQL Schema** dan tempel URL + Anon Key Anda.
+
+## Langkah 3: Deploy ke Vercel
+1. Ekstrak file ZIP ini ke dalam satu folder.
+2. Push folder ke GitHub/GitLab, atau jalankan perintah CLI:
+   \`\`\`bash
+   npx vercel --prod
+   \`\`\`
+3. Aplikasi KBI CUP 2026 langsung online dan tersinkronisasi real-time dengan Supabase!
+`;
+
+        zip.file('index.html', htmlSource);
+        zip.file('supabase_schema.sql', SUPABASE_SCHEMA_SQL);
+        zip.file('vercel.json', vercelJson);
+        zip.file('README.md', readmeMd);
+
+        const blob = await zip.generateAsync({ type: 'blob' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = 'kbi-cup-2026-vercel-supabase.zip';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        showToast('Paket ZIP (index.html, supabase_schema.sql, vercel.json, README.md) berhasil diunduh!', 'success');
+      } catch (err) {
+        showToast('Gagal membuat file ZIP: ' + err.message, 'error');
+      }
+    }
+
+    // =========================================================================
+    // 5. NAVIGATION
+    // =========================================================================
+    function switchTab(tabName) {
+      appState.currentTab = tabName;
+      document.querySelectorAll('.tab-content').forEach((el) => el.classList.add('hidden'));
+      const target = document.getElementById('tab-' + tabName);
+      if (target) target.classList.remove('hidden');
+
+      document.querySelectorAll('.nav-btn').forEach((btn) => {
+        btn.className = btn.dataset.nav === tabName
+          ? 'nav-btn px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 bg-emerald-500 text-navy-950 shadow-md shadow-emerald-500/20 transition'
+          : 'nav-btn px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 text-slate-300 hover:text-white hover:bg-navy-700/60 transition';
+      });
+
+      document.querySelectorAll('.nav-btn-mobile').forEach((btn) => {
+        btn.className = btn.dataset.nav === tabName
+          ? 'nav-btn-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-bold bg-emerald-500/15 text-emerald-400 transition'
+          : 'nav-btn-mobile flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-semibold text-slate-400 hover:text-slate-200 transition';
+      });
+
+      renderEverything();
+    }
+
+    function switchAdminSubTab(subName) {
+      appState.currentAdminSubTab = subName;
+      document.querySelectorAll('.admin-sub-content').forEach((el) => el.classList.add('hidden'));
+      const target = document.getElementById('admin-sub-' + subName);
+      if (target) target.classList.remove('hidden');
+
+      document.querySelectorAll('.admin-sub-btn').forEach((btn) => {
+        btn.className = btn.dataset.admintab === subName
+          ? 'admin-sub-btn px-4 py-2 rounded-xl text-xs font-bold bg-amber-500 text-navy-950 whitespace-nowrap shadow-md shadow-amber-500/20 transition'
+          : 'admin-sub-btn px-4 py-2 rounded-xl text-xs font-bold bg-navy-800 text-slate-300 hover:bg-slate-700 whitespace-nowrap transition';
+      });
+
+      renderAdminPanels();
+    }
+
+    // =========================================================================
+    // 6. MASTER RENDER & STANDINGS CALCULATION
+    // =========================================================================
+    function renderEverything() {
+      updateTopSummaryStats();
+      renderMatches();
+      renderStandings();
+      renderBracket();
+      renderCardsAndFouls();
+      if (appState.isAdminLoggedIn) renderAdminPanels();
+    }
+
+    function getTeamObj(teamName) {
+      if (!teamName) return { id: 'TBD', name: 'Belum Ditentukan', group: '-', color: '#475569' };
+      const found = appState.teams.find((t) => t.name && t.name === teamName);
+      return found || { id: 'TBD', name: teamName, group: '-', color: '#475569' };
+    }
+
+    function getTeamInitials(name) {
+      if (!name || name.startsWith('TBD')) return 'TBD';
+      const cleaned = name.replace(/^Tim\s+/i, '').trim();
+      const words = cleaned.split(/\s+/);
+      if (words.length === 1) return words[0].substring(0, 2).toUpperCase();
+      return (words[0][0] + words[1][0]).toUpperCase();
+    }
+
+    function calculateStandings(groupLetter) {
+      const groupTeams = appState.teams.filter((t) => t.group === groupLetter && t.name && t.name.trim() !== '');
+      const groupMatches = appState.matches.filter(
+        (m) => m.phase === 'Grup ' + groupLetter && (m.status === 'Finished' || m.status === 'Live')
+      );
+
+      const table = groupTeams.map((team) => {
+        let played = 0, won = 0, drawn = 0, lost = 0, gf = 0, ga = 0;
+        groupMatches.forEach((m) => {
+          const sh = Number(m.scoreHome) || 0;
+          const sa = Number(m.scoreAway) || 0;
+          if (m.home === team.name) {
+            played++; gf += sh; ga += sa;
+            if (sh > sa) won++; else if (sh === sa) drawn++; else lost++;
+          } else if (m.away === team.name) {
+            played++; gf += sa; ga += sh;
+            if (sa > sh) won++; else if (sa === sh) drawn++; else lost++;
+          }
+        });
+
+        const teamIncidents = appState.incidents.filter((i) => i.team === team.name);
+        const yellowCards = teamIncidents.filter((i) => i.type === 'Kartu Kuning').length;
+        const redCards = teamIncidents.filter((i) => i.type === 'Kartu Merah').length;
+        const fouls = teamIncidents.filter((i) => i.type === 'Pelanggaran').length;
+        const gd = gf - ga;
+        const points = won * 3 + drawn * 1;
+        const fairPlayPenalty = yellowCards * 1 + redCards * 3;
+
+        return { ...team, played, won, drawn, lost, gf, ga, gd, points, yellowCards, redCards, fouls, fairPlayPenalty };
+      });
+
+      table.sort((a, b) => {
+        if (b.points !== a.points) return b.points - a.points;
+        if (b.gd !== a.gd) return b.gd - a.gd;
+        if (b.gf !== a.gf) return b.gf - a.gf;
+        return a.fairPlayPenalty - b.fairPlayPenalty;
+      });
+      return table;
+    }
+
+    function updateTopSummaryStats() {
+      const totalMatches = appState.matches.length;
+      const playedMatches = appState.matches.filter((m) => m.status === 'Finished' || m.status === 'Live').length;
+      const totalGoals = appState.matches
+        .filter((m) => m.status === 'Finished' || m.status === 'Live')
+        .reduce((sum, m) => sum + (Number(m.scoreHome) || 0) + (Number(m.scoreAway) || 0), 0);
+
+      const totalKK = appState.incidents.filter((i) => i.type === 'Kartu Kuning').length;
+      const totalKM = appState.incidents.filter((i) => i.type === 'Kartu Merah').length;
+
+      document.getElementById('stat-matches').textContent = `${playedMatches} / ${totalMatches}`;
+      document.getElementById('stat-goals').textContent = totalGoals;
+      document.getElementById('stat-cards').textContent = `${totalKK} KK • ${totalKM} KM`;
+    }
+
+    // =========================================================================
+    // 7. TAB 1: MATCHES & DETAIL MODAL
+    // =========================================================================
+    function filterMatches(phase) {
+      appState.currentFilter = phase;
+      document.querySelectorAll('.filter-pill').forEach((btn) => {
+        btn.className = btn.dataset.filter === phase
+          ? 'filter-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500 text-navy-950 whitespace-nowrap transition'
+          : 'filter-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-navy-800 text-slate-300 hover:bg-slate-700 whitespace-nowrap transition';
+      });
+      renderMatches();
+    }
+
+    function resolveDisplayMatchTeams(m, standingsA, standingsB) {
+      let displayHome = m.home;
+      let displayAway = m.away;
+      if (m.id === 'M13' && displayHome.startsWith('TBD') && standingsA[0]) displayHome = `${standingsA[0].name} (1A)`;
+      if (m.id === 'M13' && displayAway.startsWith('TBD') && standingsB[1]) displayAway = `${standingsB[1].name} (2B)`;
+      if (m.id === 'M14' && displayHome.startsWith('TBD') && standingsB[0]) displayHome = `${standingsB[0].name} (1B)`;
+      if (m.id === 'M14' && displayAway.startsWith('TBD') && standingsA[1]) displayAway = `${standingsA[1].name} (2A)`;
+      return { displayHome, displayAway };
+    }
+
+    function renderMatches() {
+      const container = document.getElementById('matches-container');
+      if (!container) return;
+
+      const standingsA = calculateStandings('A');
+      const standingsB = calculateStandings('B');
+
+      const filtered = appState.matches.filter((m) => {
+        if (appState.currentFilter === 'ALL') return true;
+        if (appState.currentFilter === 'Knockout') return ['Semifinal', 'Juara 3', 'Final'].includes(m.phase);
+        return m.phase === appState.currentFilter;
+      });
+
+      if (filtered.length === 0) {
+        container.innerHTML = `
+          <div class="col-span-full text-center py-12 px-4 bg-navy-800/50 rounded-2xl border border-slate-700/50 space-y-3">
+            <div class="w-12 h-12 rounded-2xl bg-slate-800 text-slate-400 flex items-center justify-center mx-auto text-lg">
+              <i class="fa-regular fa-calendar-xmark"></i>
+            </div>
+            <div>
+              <p class="text-sm font-bold text-white">Belum Ada Jadwal Pertandingan</p>
+              <p class="text-xs text-slate-400 mt-1">Panitia dapat masuk ke Panel Panitia (klik 3x logo KBI CUP 2026) untuk mengisi 8 tim & melakukan pengocokan grup.</p>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = filtered.map((m) => {
+        const { displayHome, displayAway } = resolveDisplayMatchTeams(m, standingsA, standingsB);
+        const homeObj = getTeamObj(m.home);
+        const awayObj = getTeamObj(m.away);
+        const matchIncidents = appState.incidents.filter((i) => i.matchId === m.id);
+        const kkCount = matchIncidents.filter((i) => i.type === 'Kartu Kuning').length;
+        const kmCount = matchIncidents.filter((i) => i.type === 'Kartu Merah').length;
+        const foulCount = matchIncidents.filter((i) => i.type === 'Pelanggaran').length;
+
+        let statusBadge = '';
+        if (m.status === 'Live') {
+          statusBadge = `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-500/20 text-rose-400 border border-rose-500/40"><span class="w-1.5 h-1.5 rounded-full bg-rose-500 animate-live-dot"></span> LIVE</span>`;
+        } else if (m.status === 'Finished') {
+          statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Selesai</span>`;
+        } else {
+          statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-700/80 text-slate-300">Akan Datang</span>`;
+        }
+
+        const phaseColor = m.phase === 'Grup A' ? 'text-emerald-400' : m.phase === 'Grup B' ? 'text-amber-400' : 'text-purple-400';
+        const quickEditButton = appState.isAdminLoggedIn
+          ? `<button onclick="event.stopPropagation(); openCustomEditModal('${m.id}')" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500 text-amber-400 hover:text-navy-950 border border-amber-500/40 text-[10px] font-extrabold transition flex items-center gap-1">
+               <i class="fa-solid fa-pen-to-square"></i> Edit Manual
+             </button>`
+          : '';
+
+        return `
+          <div onclick="openMatchModal('${m.id}')" class="group cursor-pointer bg-navy-800/90 hover:bg-navy-800 border border-slate-700/60 hover:border-emerald-500/50 rounded-2xl p-4 transition shadow-lg">
+            <div class="flex items-center justify-between text-[11px] mb-3 pb-2.5 border-b border-slate-700/50 gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="font-extrabold uppercase tracking-wider ${phaseColor} shrink-0">${m.phase}</span>
+                <span class="text-slate-500">•</span>
+                <span class="text-slate-300 truncate"><i class="fa-regular fa-clock text-slate-400 mr-1"></i>${m.date} • ${m.time}</span>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">${statusBadge}</div>
+            </div>
+
+            <div class="flex items-center justify-between gap-3 my-2">
+              <div class="flex-1 flex items-center gap-2.5 min-w-0">
+                <div class="w-9 h-9 rounded-xl shrink-0 flex items-center justify-center font-black text-xs text-white shadow" style="background-color: ${homeObj.color}">
+                  ${getTeamInitials(m.home)}
+                </div>
+                <span class="text-xs sm:text-sm font-bold text-white truncate">${displayHome}</span>
+              </div>
+
+              <div class="px-3.5 py-1.5 rounded-xl bg-navy-900 border border-slate-700/80 text-center shrink-0 min-w-[76px]">
+                <span class="text-base sm:text-lg font-black ${m.status === 'Scheduled' ? 'text-slate-500' : 'text-white'}">
+                  ${m.status === 'Scheduled' ? 'VS' : `${m.scoreHome} - ${m.scoreAway}`}
+                </span>
+              </div>
+
+              <div class="flex-1 flex items-center justify-end gap-2.5 min-w-0 text-right">
+                <span class="text-xs sm:text-sm font-bold text-white truncate">${displayAway}</span>
+                <div class="w-9 h-9 rounded-xl shrink-0 flex items-center justify-center font-black text-xs text-white shadow" style="background-color: ${awayObj.color}">
+                  ${getTeamInitials(m.away)}
+                </div>
+              </div>
+            </div>
+
+            <div class="mt-3 pt-2.5 border-t border-slate-700/40 flex items-center justify-between text-[11px] text-slate-400 gap-2">
+              <span class="truncate"><i class="fa-solid fa-location-dot text-emerald-400 mr-1"></i>${m.venue}</span>
+              <div class="flex items-center gap-2 shrink-0">
+                ${kkCount > 0 ? `<span class="text-amber-400 font-semibold">🟨 ${kkCount}</span>` : ''}
+                ${kmCount > 0 ? `<span class="text-rose-400 font-semibold">🟥 ${kmCount}</span>` : ''}
+                ${foulCount > 0 ? `<span class="text-slate-300 font-semibold">⚠️ ${foulCount}</span>` : ''}
+                ${quickEditButton || `<span class="text-emerald-400 font-semibold group-hover:underline">Detail →</span>`}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function openMatchModal(matchId) {
+      const m = appState.matches.find((item) => item.id === matchId);
+      if (!m) return;
+
+      const standingsA = calculateStandings('A');
+      const standingsB = calculateStandings('B');
+      const { displayHome, displayAway } = resolveDisplayMatchTeams(m, standingsA, standingsB);
+
+      const homeObj = getTeamObj(m.home);
+      const awayObj = getTeamObj(m.away);
+
+      document.getElementById('modal-match-phase').textContent = `${m.phase} • ID: ${m.id}`;
+      document.getElementById('modal-match-meta').textContent = `${m.date} • ${m.time} • ${m.venue}`;
+      document.getElementById('modal-home-name').textContent = displayHome;
+      document.getElementById('modal-away-name').textContent = displayAway;
+
+      const homeBadge = document.getElementById('modal-home-badge');
+      homeBadge.textContent = getTeamInitials(m.home);
+      homeBadge.style.backgroundColor = homeObj.color;
+
+      const awayBadge = document.getElementById('modal-away-badge');
+      awayBadge.textContent = getTeamInitials(m.away);
+      awayBadge.style.backgroundColor = awayObj.color;
+
+      document.getElementById('modal-match-score').textContent = m.status === 'Scheduled' ? 'VS' : `${m.scoreHome} - ${m.scoreAway}`;
+      document.getElementById('modal-match-status').textContent = m.status;
+
+      const adminEditBar = document.getElementById('modal-admin-edit-bar');
+      const btnCustomEdit = document.getElementById('btn-open-custom-edit-from-detail');
+      if (appState.isAdminLoggedIn) {
+        adminEditBar.classList.remove('hidden');
+        btnCustomEdit.onclick = () => { closeMatchModal(); openCustomEditModal(m.id); };
+      } else {
+        adminEditBar.classList.add('hidden');
+      }
+
+      const incidents = appState.incidents.filter((i) => i.matchId === m.id).sort((a, b) => a.minute - b.minute);
+      const listEl = document.getElementById('modal-incidents-list');
+
+      if (incidents.length === 0) {
+        listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-6 bg-navy-900/50 rounded-xl border border-slate-700/40">Tidak ada catatan kartu atau pelanggaran pada pertandingan ini.</p>`;
+      } else {
+        listEl.innerHTML = incidents.map((inc) => {
+          const badgeIcon = inc.type === 'Kartu Kuning' ? '🟨' : inc.type === 'Kartu Merah' ? '🟥' : '⚠️';
+          const textColor = inc.type === 'Kartu Kuning' ? 'text-amber-400' : inc.type === 'Kartu Merah' ? 'text-rose-400' : 'text-slate-300';
+          return `
+            <div class="flex items-start justify-between gap-3 p-3 rounded-xl bg-navy-900/80 border border-slate-700/50 text-xs">
+              <div class="flex items-start gap-2.5">
+                <span class="text-base leading-none mt-0.5">${badgeIcon}</span>
+                <div>
+                  <p class="font-bold text-white">${inc.player} <span class="text-slate-400 font-normal">(#${inc.number} • ${inc.team})</span></p>
+                  <p class="text-[11px] ${textColor} font-semibold">${inc.type} — <span class="text-slate-400 font-normal">${inc.note}</span></p>
+                </div>
+              </div>
+              <span class="px-2 py-0.5 rounded-md bg-navy-800 text-slate-300 font-bold shrink-0">${inc.minute}'</span>
+            </div>
+          `;
+        }).join('');
+      }
+
+      document.getElementById('match-detail-modal').classList.remove('hidden');
+    }
+
+    function closeMatchModal() {
+      document.getElementById('match-detail-modal').classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 8. TAB 2: STANDINGS
+    // =========================================================================
+    function renderStandings() {
+      renderSingleGroupTable('A', 'standings-group-a');
+      renderSingleGroupTable('B', 'standings-group-b');
+    }
+
+    function renderSingleGroupTable(groupLetter, tbodyId) {
+      const tbody = document.getElementById(tbodyId);
+      if (!tbody) return;
+      const rows = calculateStandings(groupLetter);
+
+      if (rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="11" class="py-8 text-center text-xs text-slate-400">Belum ada tim di Grup ${groupLetter}. Menunggu pengocokan grup oleh panitia.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = rows.map((team, idx) => {
+        const isQualified = idx < 2;
+        const posBadge = isQualified
+          ? `<span class="w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 font-extrabold text-xs flex items-center justify-center">${idx + 1}</span>`
+          : `<span class="w-6 h-6 rounded-lg bg-slate-800 text-slate-400 font-bold text-xs flex items-center justify-center">${idx + 1}</span>`;
+
+        const sgFormatted = team.gd > 0 ? `+${team.gd}` : `${team.gd}`;
+        const sgClass = team.gd > 0 ? 'text-emerald-400' : team.gd < 0 ? 'text-rose-400' : 'text-slate-400';
+
+        return `
+          <tr class="${isQualified ? 'bg-emerald-500/[0.03]' : ''} hover:bg-slate-700/30 transition">
+            <td class="py-3 pl-4 pr-2">${posBadge}</td>
+            <td class="py-3 px-2">
+              <div class="flex items-center gap-2.5">
+                <span class="w-7 h-7 rounded-lg shrink-0 flex items-center justify-center font-black text-[10px] text-white" style="background-color: ${team.color}">${getTeamInitials(team.name)}</span>
+                <span class="font-bold text-white text-xs sm:text-sm whitespace-nowrap">${team.name}</span>
+              </div>
+            </td>
+            <td class="py-3 px-2 text-center text-xs text-slate-300 font-medium">${team.played}</td>
+            <td class="py-3 px-2 text-center text-xs text-emerald-400 font-semibold">${team.won}</td>
+            <td class="py-3 px-2 text-center text-xs text-slate-300">${team.drawn}</td>
+            <td class="py-3 px-2 text-center text-xs text-rose-400">${team.lost}</td>
+            <td class="py-3 px-2 text-center text-xs text-slate-300">${team.gf}</td>
+            <td class="py-3 px-2 text-center text-xs text-slate-300">${team.ga}</td>
+            <td class="py-3 px-2 text-center text-xs font-bold ${sgClass}">${sgFormatted}</td>
+            <td class="py-3 px-2 text-center text-[11px] whitespace-nowrap">
+              <span class="text-amber-400 font-semibold">${team.yellowCards}</span>/<span class="text-rose-400 font-semibold">${team.redCards}</span>
+            </td>
+            <td class="py-3 pl-2 pr-4 text-center font-black text-sm text-white">${team.points}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // 9. TAB 3: KNOCKOUT BRACKET
+    // =========================================================================
+    function renderBracket() {
+      const container = document.getElementById('bracket-container');
+      if (!container) return;
+
+      const standingsA = calculateStandings('A');
+      const standingsB = calculateStandings('B');
+
+      const sf1 = appState.matches.find((m) => m.id === 'M13') || { id: 'M13', home: 'Juara A', away: 'Runner-up B', scoreHome: 0, scoreAway: 0, status: 'Scheduled', date: '-', time: '-', venue: '-' };
+      const sf2 = appState.matches.find((m) => m.id === 'M14') || { id: 'M14', home: 'Juara B', away: 'Runner-up A', scoreHome: 0, scoreAway: 0, status: 'Scheduled', date: '-', time: '-', venue: '-' };
+      const thirdPlace = appState.matches.find((m) => m.id === 'M15') || { id: 'M15', home: 'Kalah SF 1', away: 'Kalah SF 2', scoreHome: 0, scoreAway: 0, status: 'Scheduled', date: '-', time: '-', venue: '-' };
+      const grandFinal = appState.matches.find((m) => m.id === 'M16') || { id: 'M16', home: 'Pemenang SF 1', away: 'Pemenang SF 2', scoreHome: 0, scoreAway: 0, status: 'Scheduled', date: '-', time: '-', venue: '-' };
+
+      const sf1Home = sf1.home.startsWith('TBD') && standingsA[0] ? `${standingsA[0].name} (1A)` : sf1.home;
+      const sf1Away = sf1.away.startsWith('TBD') && standingsB[1] ? `${standingsB[1].name} (2B)` : sf1.away;
+      const sf2Home = sf2.home.startsWith('TBD') && standingsB[0] ? `${standingsB[0].name} (1B)` : sf2.home;
+      const sf2Away = sf2.away.startsWith('TBD') && standingsA[1] ? `${standingsA[1].name} (2A)` : sf2.away;
+
+      let sf1Winner = grandFinal.home, sf1Loser = thirdPlace.home;
+      if (sf1.status === 'Finished' && grandFinal.home.startsWith('TBD')) {
+        sf1Winner = Number(sf1.scoreHome) >= Number(sf1.scoreAway) ? sf1Home : sf1Away;
+        sf1Loser = Number(sf1.scoreHome) >= Number(sf1.scoreAway) ? sf1Away : sf1Home;
+      }
+
+      let sf2Winner = grandFinal.away, sf2Loser = thirdPlace.away;
+      if (sf2.status === 'Finished' && grandFinal.away.startsWith('TBD')) {
+        sf2Winner = Number(sf2.scoreHome) >= Number(sf2.scoreAway) ? sf2Home : sf2Away;
+        sf2Loser = Number(sf2.scoreHome) >= Number(sf2.scoreAway) ? sf2Away : sf2Home;
+      }
+
+      let championName = 'Menunggu Hasil Final';
+      if (grandFinal.status === 'Finished') {
+        championName = Number(grandFinal.scoreHome) >= Number(grandFinal.scoreAway) ? sf1Winner : sf2Winner;
+      }
+
+      const renderMatchBox = (title, matchObj, hName, aName, accentClass) => {
+        const editBtn = appState.isAdminLoggedIn
+          ? `<button onclick="event.stopPropagation(); openCustomEditModal('${matchObj.id}')" class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500 text-amber-400 hover:text-navy-950 text-[10px] font-bold transition">Edit</button>`
+          : '';
+        return `
+          <div onclick="openMatchModal('${matchObj.id}')" class="cursor-pointer bg-navy-800 hover:bg-navy-800/80 border ${accentClass} rounded-2xl p-4 shadow-xl transition">
+            <div class="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider mb-2.5">
+              <span class="text-amber-400">${title}</span>
+              <div class="flex items-center gap-1.5">
+                <span class="text-slate-400">${matchObj.date}</span>
+                ${editBtn}
+              </div>
+            </div>
+            <div class="space-y-2">
+              <div class="flex items-center justify-between bg-navy-900/90 px-3 py-2 rounded-xl border border-slate-700/60">
+                <span class="text-xs font-bold text-white truncate pr-2">${hName}</span>
+                <span class="text-sm font-black ${matchObj.status === 'Scheduled' ? 'text-slate-500' : 'text-emerald-400'}">${matchObj.status === 'Scheduled' ? '-' : matchObj.scoreHome}</span>
+              </div>
+              <div class="flex items-center justify-between bg-navy-900/90 px-3 py-2 rounded-xl border border-slate-700/60">
+                <span class="text-xs font-bold text-white truncate pr-2">${aName}</span>
+                <span class="text-sm font-black ${matchObj.status === 'Scheduled' ? 'text-slate-500' : 'text-emerald-400'}">${matchObj.status === 'Scheduled' ? '-' : matchObj.scoreAway}</span>
+              </div>
+            </div>
+            <div class="mt-2.5 flex items-center justify-between text-[10px] text-slate-400">
+              <span>${matchObj.time} • ${matchObj.venue}</span>
+              <span class="text-emerald-400 font-semibold">${matchObj.status}</span>
+            </div>
+          </div>
+        `;
+      };
+
+      container.innerHTML = `
+        <div class="space-y-8">
+          <h3 class="text-xs font-extrabold uppercase tracking-widest text-slate-400 text-center">Semifinal (Silang Grup)</h3>
+          ${renderMatchBox('Semifinal 1 (1A vs 2B)', sf1, sf1Home, sf1Away, 'border-slate-700 hover:border-emerald-500')}
+          ${renderMatchBox('Semifinal 2 (1B vs 2A)', sf2, sf2Home, sf2Away, 'border-slate-700 hover:border-emerald-500')}
+        </div>
+
+        <div class="space-y-8">
+          <h3 class="text-xs font-extrabold uppercase tracking-widest text-amber-400 text-center">Final & Perebutan Juara 3</h3>
+          ${renderMatchBox('🏆 GRAND FINAL KBI CUP 2026', grandFinal, sf1Winner, sf2Winner, 'border-amber-500/60 hover:border-amber-400')}
+          ${renderMatchBox('🥉 Perebutan Juara 3', thirdPlace, sf1Loser, sf2Loser, 'border-slate-700 hover:border-slate-500')}
+        </div>
+
+        <div class="flex flex-col items-center justify-center">
+          <div class="w-full bg-gradient-to-b from-amber-500/20 via-navy-800 to-navy-900 border border-amber-400/50 rounded-3xl p-6 text-center shadow-2xl">
+            <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-300 to-amber-600 text-navy-950 flex items-center justify-center mx-auto mb-3 shadow-lg shadow-amber-500/30 text-3xl">
+              <i class="fa-solid fa-trophy"></i>
+            </div>
+            <span class="text-[10px] font-extrabold uppercase tracking-widest text-amber-400">JUARA KBI CUP 2026</span>
+            <h4 class="text-lg font-black text-white mt-1">${championName}</h4>
+            <p class="text-[11px] text-slate-400 mt-2">Piala Bergilir KBI CUP & Medali Juara</p>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 10. TAB 4: DISIPLIN, KARTU & PELANGGARAN
+    // =========================================================================
+    function renderCardsAndFouls() {
+      const searchInput = document.getElementById('search-incident');
+      const query = searchInput ? searchInput.value.toLowerCase().trim() : '';
+
+      const teamGrid = document.getElementById('team-discipline-grid');
+      if (teamGrid) {
+        const namedTeams = appState.teams.filter((t) => t.name && t.name.trim() !== '');
+        if (namedTeams.length === 0) {
+          teamGrid.innerHTML = `<div class="col-span-full text-center py-6 bg-navy-800/50 rounded-2xl border border-slate-700/50 text-xs text-slate-400">Belum ada tim peserta terdaftar.</div>`;
+        } else {
+          teamGrid.innerHTML = namedTeams.map((t) => {
+            const teamInc = appState.incidents.filter((i) => i.team === t.name);
+            const kk = teamInc.filter((i) => i.type === 'Kartu Kuning').length;
+            const km = teamInc.filter((i) => i.type === 'Kartu Merah').length;
+            const foul = teamInc.filter((i) => i.type === 'Pelanggaran').length;
+            return `
+              <div class="bg-navy-800/80 border border-slate-700/60 rounded-2xl p-3.5">
+                <div class="flex items-center gap-2 mb-2.5">
+                  <span class="w-6 h-6 rounded-lg shrink-0 flex items-center justify-center font-black text-[10px] text-white" style="background-color: ${t.color}">${getTeamInitials(t.name)}</span>
+                  <p class="text-xs font-bold text-white truncate">${t.name}</p>
+                </div>
+                <div class="flex items-center justify-between text-[11px] bg-navy-900/80 px-2.5 py-1.5 rounded-xl">
+                  <span class="text-amber-400 font-bold">🟨 ${kk}</span>
+                  <span class="text-rose-400 font-bold">🟥 ${km}</span>
+                  <span class="text-slate-300 font-bold">⚠️ ${foul}</span>
+                </div>
+              </div>
+            `;
+          }).join('');
+        }
+      }
+
+      const playerMap = {};
+      appState.incidents.forEach((inc) => {
+        const key = `${inc.player}__${inc.team}`;
+        if (!playerMap[key]) playerMap[key] = { player: inc.player, number: inc.number, team: inc.team, kk: 0, km: 0, fouls: 0 };
+        if (inc.type === 'Kartu Kuning') playerMap[key].kk++;
+        else if (inc.type === 'Kartu Merah') playerMap[key].km++;
+        else playerMap[key].fouls++;
+      });
+
+      const players = Object.values(playerMap)
+        .filter((p) => p.player.toLowerCase().includes(query) || p.team.toLowerCase().includes(query))
+        .sort((a, b) => (b.km * 5 + b.kk * 2 + b.fouls) - (a.km * 5 + a.kk * 2 + a.fouls));
+
+      const playerListEl = document.getElementById('player-cards-list');
+      if (playerListEl) {
+        if (players.length === 0) {
+          playerListEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-8">Tidak ada data pemain ditemukan.</p>`;
+        } else {
+          playerListEl.innerHTML = players.map((p) => {
+            const isSuspended = p.kk >= 2 || p.km >= 1;
+            return `
+              <div class="p-3.5 flex items-center justify-between gap-3 hover:bg-slate-700/20">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span class="px-1.5 py-0.5 rounded bg-navy-900 text-slate-300 font-bold text-[10px]">#${p.number}</span>
+                    <p class="text-xs font-bold text-white">${p.player}</p>
+                  </div>
+                  <p class="text-[11px] text-slate-400 mt-0.5">${p.team}</p>
+                </div>
+                <div class="text-right">
+                  <div class="flex items-center justify-end gap-2 text-xs font-bold">
+                    <span class="text-amber-400">🟨 ${p.kk}</span>
+                    <span class="text-rose-400">🟥 ${p.km}</span>
+                    <span class="text-slate-400">⚠️ ${p.fouls}</span>
+                  </div>
+                  ${isSuspended
+                    ? `<span class="inline-block mt-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-rose-500/20 text-rose-400 border border-rose-500/40">SUSPENSI 1 LAGA</span>`
+                    : `<span class="inline-block mt-1 text-[10px] text-emerald-400">Aman Bermain</span>`
+                  }
+                </div>
+              </div>
+            `;
+          }).join('');
+        }
+      }
+
+      const filteredIncidents = appState.incidents
+        .filter((inc) => inc.player.toLowerCase().includes(query) || inc.team.toLowerCase().includes(query) || inc.note.toLowerCase().includes(query))
+        .slice()
+        .reverse();
+
+      const badgeEl = document.getElementById('total-incidents-badge');
+      if (badgeEl) badgeEl.textContent = `${filteredIncidents.length} Insiden`;
+
+      const logEl = document.getElementById('incident-log-list');
+      if (logEl) {
+        if (filteredIncidents.length === 0) {
+          logEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-8">Belum ada log insiden.</p>`;
+        } else {
+          logEl.innerHTML = filteredIncidents.map((inc) => {
+            const matchObj = appState.matches.find((m) => m.id === inc.matchId);
+            const matchLabel = matchObj ? `${matchObj.home} vs ${matchObj.away}` : inc.matchId;
+            const icon = inc.type === 'Kartu Kuning' ? '🟨' : inc.type === 'Kartu Merah' ? '🟥' : '⚠️';
+            const color = inc.type === 'Kartu Kuning' ? 'text-amber-400' : inc.type === 'Kartu Merah' ? 'text-rose-400' : 'text-slate-300';
+
+            return `
+              <div class="p-3.5 flex items-start justify-between gap-3 hover:bg-slate-700/20">
+                <div class="flex items-start gap-3">
+                  <span class="text-lg leading-none mt-0.5">${icon}</span>
+                  <div>
+                    <p class="text-xs font-bold text-white">${inc.player} <span class="text-slate-400 font-normal">(#${inc.number} • ${inc.team})</span></p>
+                    <p class="text-[11px] ${color} font-semibold mt-0.5">${inc.type}: <span class="text-slate-300 font-normal">${inc.note}</span></p>
+                    <p class="text-[10px] text-slate-500 mt-1">Laga: ${matchLabel}</p>
+                  </div>
+                </div>
+                <span class="px-2 py-0.5 rounded-lg bg-navy-900 border border-slate-700 text-[11px] font-bold text-slate-300 shrink-0">${inc.minute}'</span>
+              </div>
+            `;
+          }).join('');
+        }
+      }
+    }
+
+    // =========================================================================
+    // 11. TAB 5: PANEL PANITIA (SUPABASE CRUD + FALLBACK LOCAL)
+    // =========================================================================
+    function restoreAdminSession() {
+      const savedUser = sessionStorage.getItem('kbi_cup_admin_user');
+      const savedRole = sessionStorage.getItem('kbi_cup_admin_role');
+      if (savedUser) {
+        appState.isAdminLoggedIn = true;
+        appState.adminUser = savedUser;
+        appState.adminRole = savedRole || 'Admin';
+        updateAdminVisibility();
+      }
+    }
+
+    function updateAdminVisibility() {
+      const loginBox = document.getElementById('admin-login-box');
+      const dashBox = document.getElementById('admin-dashboard');
+      const userLabel = document.getElementById('admin-user-label');
+      const headerPill = document.getElementById('header-role-pill');
+      const headerText = document.getElementById('header-role-text');
+      const desktopNavAdmin = document.getElementById('desktop-nav-admin');
+      const mobileNavAdmin = document.getElementById('mobile-nav-admin');
+      const mobileNavGrid = document.getElementById('mobile-nav-grid');
+
+      if (appState.isAdminLoggedIn) {
+        if (loginBox) loginBox.classList.add('hidden');
+        if (dashBox) dashBox.classList.remove('hidden');
+        if (userLabel) userLabel.textContent = `${appState.adminUser} (${appState.adminRole})`;
+        if (headerPill) headerPill.classList.remove('hidden');
+        if (headerText) headerText.textContent = appState.adminRole;
+        if (desktopNavAdmin) desktopNavAdmin.classList.remove('hidden');
+        if (mobileNavAdmin) mobileNavAdmin.classList.remove('hidden');
+        if (mobileNavGrid) { mobileNavGrid.classList.remove('grid-cols-4'); mobileNavGrid.classList.add('grid-cols-5'); }
+        renderAdminPanels();
+      } else {
+        if (loginBox) loginBox.classList.remove('hidden');
+        if (dashBox) dashBox.classList.add('hidden');
+        if (headerPill) headerPill.classList.add('hidden');
+        if (desktopNavAdmin) desktopNavAdmin.classList.add('hidden');
+        if (mobileNavAdmin) mobileNavAdmin.classList.add('hidden');
+        if (mobileNavGrid) { mobileNavGrid.classList.remove('grid-cols-5'); mobileNavGrid.classList.add('grid-cols-4'); }
+      }
+    }
+
+    async function handleAdminLogin(e) {
+      e.preventDefault();
+      const username = document.getElementById('login-username').value.trim();
+      const password = document.getElementById('login-password').value.trim();
+      const btn = document.getElementById('btn-login-submit');
+
+      if (supabaseClient) {
+        btn.disabled = true;
+        btn.textContent = 'Memverifikasi...';
+        try {
+          const { data, error } = await supabaseClient
+            .from('kbi_users')
+            .select('*')
+            .eq('username', username)
+            .eq('password', password)
+            .maybeSingle();
+
+          btn.disabled = false;
+          btn.textContent = 'Masuk';
+
+          if (!error && data) {
+            completeLogin(data.nama_lengkap || username.toUpperCase(), data.role || 'Admin');
+            return;
+          }
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = 'Masuk';
+        }
+      }
+
+      if ((username === 'admin' || username === 'operator') && password === 'KangAI') {
+        completeLogin(username.toUpperCase(), username === 'admin' ? 'Admin' : 'Operator');
+      } else {
+        showToast('Username atau Password tidak valid.', 'error');
+      }
+    }
+
+    function completeLogin(displayName, role) {
+      appState.isAdminLoggedIn = true;
+      appState.adminUser = displayName;
+      appState.adminRole = role;
+      sessionStorage.setItem('kbi_cup_admin_user', appState.adminUser);
+      sessionStorage.setItem('kbi_cup_admin_role', appState.adminRole);
+      document.getElementById('login-username').value = '';
+      document.getElementById('login-password').value = '';
+      updateAdminVisibility();
+      renderEverything();
+      showToast(`Autentikasi berhasil (${appState.adminRole}).`, 'success');
+    }
+
+    function handleAdminLogout() {
+      appState.isAdminLoggedIn = false;
+      appState.adminUser = null;
+      appState.adminRole = null;
+      sessionStorage.removeItem('kbi_cup_admin_user');
+      sessionStorage.removeItem('kbi_cup_admin_role');
+      updateAdminVisibility();
+      switchTab('matches');
+      showToast('Sesi panitia telah diakhiri.', 'info');
+    }
+
+    async function resetTournamentData() {
+      resetToDefaultInMemory();
+      saveLocalFallback();
+
+      if (supabaseClient) {
+        try {
+          await supabaseClient.from('kbi_incidents').delete().neq('id', '');
+          await supabaseClient.from('kbi_matches').delete().neq('id', '');
+          const teamRows = appState.teams.map((t, i) => ({
+            id: t.id, name: '', group_name: 'Belum Diundi', color: t.color, sort_order: i + 1
+          }));
+          await supabaseClient.from('kbi_teams').upsert(teamRows);
+          showToast('Database turnamen di Supabase berhasil dikosongkan.', 'success');
+        } catch (err) {
+          showToast('Gagal reset Supabase: ' + err.message, 'error');
+        }
+      } else {
+        showToast('Data turnamen dikosongkan ke kondisi awal.', 'info');
+      }
+      renderEverything();
+    }
+
+    function renderAdminPanels() {
+      renderAdminTeamDrawing();
+      renderAdminManualMatchList();
+    }
+
+    function renderAdminTeamDrawing() {
+      const inputsGrid = document.getElementById('team-inputs-grid');
+      if (inputsGrid) {
+        inputsGrid.innerHTML = appState.teams.map((t, idx) => `
+          <div class="bg-navy-900 border border-slate-700/70 rounded-xl p-3 flex items-center gap-2.5">
+            <span class="w-7 h-7 rounded-lg shrink-0 flex items-center justify-center font-black text-xs text-white" style="background-color: ${t.color}">${idx + 1}</span>
+            <input type="text" id="team-name-input-${idx}" value="${t.name || ''}" placeholder="Nama Tim ${idx + 1}..." class="w-full bg-transparent text-xs font-bold text-white placeholder-slate-500 focus:outline-none border-b border-transparent focus:border-emerald-500 py-1" />
+          </div>
+        `).join('');
+      }
+      renderDrawingGroupCards(
+        appState.teams.filter((t) => t.group === 'A'),
+        appState.teams.filter((t) => t.group === 'B'),
+        false
+      );
+    }
+
+    function renderDrawingGroupCards(groupA, groupB, isAnimating) {
+      const elA = document.getElementById('draw-result-a');
+      const elB = document.getElementById('draw-result-b');
+      const animClass = isAnimating ? 'animate-shuffle border-emerald-400' : 'border-slate-700/60';
+
+      if (elA) {
+        elA.innerHTML = groupA.length === 0
+          ? `<p class="text-xs text-slate-400 text-center py-4">Belum ada tim diundi ke Grup A.</p>`
+          : groupA.map((t, idx) => `
+              <div class="flex items-center justify-between bg-navy-800 border ${animClass} px-3.5 py-2.5 rounded-xl">
+                <div class="flex items-center gap-2.5">
+                  <span class="w-6 h-6 rounded-md bg-emerald-500/20 text-emerald-400 font-extrabold text-xs flex items-center justify-center">A${idx + 1}</span>
+                  <span class="text-xs font-bold text-white">${t.name}</span>
+                </div>
+                <span class="w-3 h-3 rounded-full" style="background-color: ${t.color}"></span>
+              </div>
+            `).join('');
+      }
+
+      if (elB) {
+        elB.innerHTML = groupB.length === 0
+          ? `<p class="text-xs text-slate-400 text-center py-4">Belum ada tim diundi ke Grup B.</p>`
+          : groupB.map((t, idx) => `
+              <div class="flex items-center justify-between bg-navy-800 border ${animClass} px-3.5 py-2.5 rounded-xl">
+                <div class="flex items-center gap-2.5">
+                  <span class="w-6 h-6 rounded-md bg-amber-500/20 text-amber-400 font-extrabold text-xs flex items-center justify-center">B${idx + 1}</span>
+                  <span class="text-xs font-bold text-white">${t.name}</span>
+                </div>
+                <span class="w-3 h-3 rounded-full" style="background-color: ${t.color}"></span>
+              </div>
+            `).join('');
+      }
+    }
+
+    function readEditedTeamsFromInputs(requireAllFilled = false) {
+      const updated = [];
+      const seenNames = new Set();
+
+      for (let i = 0; i < 8; i++) {
+        const inp = document.getElementById(`team-name-input-${i}`);
+        const oldTeam = appState.teams[i] || { id: `T0${i + 1}`, group: 'Belum Diundi' };
+        const rawVal = inp ? inp.value.trim() : '';
+
+        if (requireAllFilled && !rawVal) {
+          showToast(`Slot Tim #${i + 1} masih kosong. Lengkapi semua 8 nama tim terlebih dahulu.`, 'warning');
+          if (inp) inp.focus();
+          return null;
+        }
+
+        if (rawVal) {
+          const lower = rawVal.toLowerCase();
+          if (seenNames.has(lower)) {
+            showToast(`Nama tim "${rawVal}" duplikat!`, 'warning');
+            if (inp) inp.focus();
+            return null;
+          }
+          seenNames.add(lower);
+        }
+
+        updated.push({ ...oldTeam, name: rawVal, color: TEAM_COLORS[i % TEAM_COLORS.length] });
+      }
+      return updated;
+    }
+
+    async function syncTeamsAndMatchesToSupabase(teams, matches, clearIncidents = false) {
+      if (!supabaseClient) return;
+      const teamRows = teams.map((t, i) => ({
+        id: t.id,
+        name: t.name || '',
+        group_name: t.group || 'Belum Diundi',
+        color: t.color,
+        sort_order: i + 1
+      }));
+      const { error: tErr } = await supabaseClient.from('kbi_teams').upsert(teamRows);
+      if (tErr) throw tErr;
+
+      if (clearIncidents) {
+        await supabaseClient.from('kbi_incidents').delete().neq('id', '');
+      }
+
+      if (matches && matches.length > 0) {
+        const matchRows = matches.map((m) => ({
+          id: m.id,
+          phase: m.phase,
+          match_date: m.date,
+          match_time: m.time,
+          venue: m.venue,
+          home_team: m.home,
+          away_team: m.away,
+          score_home: Number(m.scoreHome) || 0,
+          score_away: Number(m.scoreAway) || 0,
+          status: m.status || 'Scheduled'
+        }));
+        const { error: mErr } = await supabaseClient.from('kbi_matches').upsert(matchRows);
+        if (mErr) throw mErr;
+      }
+    }
+
+    async function saveTeamNamesOnly() {
+      const oldNames = appState.teams.map((t) => t.name);
+      const updatedTeams = readEditedTeamsFromInputs(false);
+      if (!updatedTeams) return;
+
+      updatedTeams.forEach((t, idx) => {
+        const oldName = oldNames[idx];
+        if (oldName && t.name && oldName !== t.name) {
+          appState.matches.forEach((m) => {
+            if (m.home === oldName) m.home = t.name;
+            if (m.away === oldName) m.away = t.name;
+          });
+          appState.incidents.forEach((inc) => {
+            if (inc.team === oldName) inc.team = t.name;
+          });
+        }
+      });
+
+      appState.teams = updatedTeams;
+      saveLocalFallback();
+
+      if (supabaseClient) {
+        try {
+          await syncTeamsAndMatchesToSupabase(appState.teams, appState.matches, false);
+          showToast('Nama tim disimpan ke Supabase!', 'success');
+        } catch (err) {
+          showToast('Gagal menyimpan ke Supabase: ' + err.message, 'error');
+        }
+      } else {
+        showToast('Daftar nama tim berhasil disimpan!', 'success');
+      }
+      renderEverything();
+    }
+
+    function generateHalfCompetitionMatches(groupA, groupB) {
+      const pairings = [[0, 1], [2, 3], [0, 2], [1, 3], [0, 3], [1, 2]];
+      const todayStr = new Date().toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' });
+      const times = ['08:00 WIB', '09:15 WIB', '10:30 WIB', '11:45 WIB', '13:00 WIB', '14:15 WIB'];
+
+      const newMatches = [];
+      pairings.forEach(([i, j], idx) => {
+        newMatches.push({
+          id: `M0${idx + 1}`, phase: 'Grup A', date: todayStr, time: times[idx], venue: 'Lapangan A',
+          home: groupA[i].name, away: groupA[j].name, scoreHome: 0, scoreAway: 0, status: 'Scheduled'
+        });
+      });
+
+      pairings.forEach(([i, j], idx) => {
+        const num = idx + 7;
+        newMatches.push({
+          id: num < 10 ? `M0${num}` : `M${num}`, phase: 'Grup B', date: todayStr, time: times[idx], venue: 'Lapangan B',
+          home: groupB[i].name, away: groupB[j].name, scoreHome: 0, scoreAway: 0, status: 'Scheduled'
+        });
+      });
+
+      newMatches.push(
+        { id: 'M13', phase: 'Semifinal', date: todayStr, time: '15:30 WIB', venue: 'Lapangan Utama', home: 'TBD (Juara Grup A)', away: 'TBD (Runner-up Grup B)', scoreHome: 0, scoreAway: 0, status: 'Scheduled' },
+        { id: 'M14', phase: 'Semifinal', date: todayStr, time: '16:30 WIB', venue: 'Lapangan Utama', home: 'TBD (Juara Grup B)', away: 'TBD (Runner-up Grup A)', scoreHome: 0, scoreAway: 0, status: 'Scheduled' },
+        { id: 'M15', phase: 'Juara 3', date: todayStr, time: '17:30 WIB', venue: 'Lapangan Utama', home: 'TBD (Kalah SF 1)', away: 'TBD (Kalah SF 2)', scoreHome: 0, scoreAway: 0, status: 'Scheduled' },
+        { id: 'M16', phase: 'Final', date: todayStr, time: '19:00 WIB', venue: 'Lapangan Utama', home: 'TBD (Pemenang SF 1)', away: 'TBD (Pemenang SF 2)', scoreHome: 0, scoreAway: 0, status: 'Scheduled' }
+      );
+      return newMatches;
+    }
+
+    function startTeamDrawing() {
+      const baseTeams = readEditedTeamsFromInputs(true);
+      if (!baseTeams) return;
+
+      const btn = document.getElementById('btn-start-drawing');
+      if (btn) btn.disabled = true;
+
+      let ticks = 0;
+      const interval = setInterval(async () => {
+        ticks++;
+        const shuffled = [...baseTeams].sort(() => Math.random() - 0.5);
+        renderDrawingGroupCards(
+          shuffled.slice(0, 4).map((t) => ({ ...t, group: 'A' })),
+          shuffled.slice(4, 8).map((t) => ({ ...t, group: 'B' })),
+          true
+        );
+
+        if (ticks >= 16) {
+          clearInterval(interval);
+          if (btn) btn.disabled = false;
+
+          const pool = [...baseTeams];
+          for (let i = pool.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [pool[i], pool[j]] = [pool[j], pool[i]];
+          }
+
+          const finalA = pool.slice(0, 4).map((t) => ({ ...t, group: 'A' }));
+          const finalB = pool.slice(4, 8).map((t) => ({ ...t, group: 'B' }));
+          const finalTeams = [...finalA, ...finalB];
+          const finalMatches = generateHalfCompetitionMatches(finalA, finalB);
+
+          appState.teams = finalTeams;
+          appState.matches = finalMatches;
+          appState.incidents = [];
+          saveLocalFallback();
+
+          if (supabaseClient) {
+            try {
+              await syncTeamsAndMatchesToSupabase(finalTeams, finalMatches, true);
+              showToast('Hasil pengocokan & jadwal disimpan ke Supabase!', 'success');
+            } catch (err) {
+              showToast('Gagal menyimpan ke Supabase: ' + err.message, 'error');
+            }
+          } else {
+            showToast('Pengocokan Grup selesai! 12 Jadwal Setengah Kompetisi berhasil dibuat.', 'success');
+          }
+          renderEverything();
+        }
+      }, 90);
+    }
+
+    function renderAdminManualMatchList() {
+      const grid = document.getElementById('admin-matches-grid');
+      if (!grid) return;
+
+      if (appState.matches.length === 0) {
+        grid.innerHTML = `<div class="col-span-full text-center py-8 bg-navy-900/60 rounded-2xl border border-slate-700/60 text-xs text-slate-400">Belum ada jadwal pertandingan. Silakan jalankan <strong>Pengocokan Tim</strong> terlebih dahulu.</div>`;
+        return;
+      }
+
+      grid.innerHTML = appState.matches.map((m) => {
+        const incCount = appState.incidents.filter((i) => i.matchId === m.id).length;
+        return `
+          <div class="bg-navy-900 border border-slate-700/70 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 text-[10px] font-bold mb-1">
+                <span class="text-emerald-400">${m.id} • ${m.phase}</span>
+                <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300">${m.status}</span>
+              </div>
+              <p class="text-xs font-bold text-white truncate">${m.home} <span class="text-amber-400">(${m.scoreHome} - ${m.scoreAway})</span> ${m.away}</p>
+              <p class="text-[11px] text-slate-400 mt-0.5">${m.date} • ${m.time} • ${m.venue} • ${incCount} Insiden</p>
+            </div>
+            <button onclick="openCustomEditModal('${m.id}')" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-navy-950 font-extrabold text-xs shrink-0 transition">
+              Edit Manual
+            </button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // 12. MODAL EDIT MANUAL PER PERTANDINGAN
+    // =========================================================================
+    function openCustomEditModal(matchId) {
+      if (!appState.isAdminLoggedIn) {
+        showToast('Silakan login sebagai Panitia terlebih dahulu.', 'warning');
+        switchTab('admin');
+        return;
+      }
+
+      const m = appState.matches.find((item) => item.id === matchId);
+      if (!m) return;
+
+      document.getElementById('ce-match-id').value = m.id;
+      document.getElementById('ce-match-id-label').textContent = m.id;
+      document.getElementById('ce-match-phase-label').textContent = `${m.phase} • KBI CUP 2026`;
+
+      const isKnockout = ['Semifinal', 'Juara 3', 'Final'].includes(m.phase);
+      const koSelector = document.getElementById('ce-knockout-selector');
+      if (isKnockout) {
+        koSelector.classList.remove('hidden');
+        koSelector.classList.add('grid');
+        const namedTeams = appState.teams.filter((t) => t.name && t.name.trim() !== '');
+        document.getElementById('ce-home-team').innerHTML = `<option value="${m.home}">${m.home}</option>` + namedTeams.map((t) => `<option value="${t.name}">${t.name}</option>`).join('');
+        document.getElementById('ce-away-team').innerHTML = `<option value="${m.away}">${m.away}</option>` + namedTeams.map((t) => `<option value="${t.name}">${t.name}</option>`).join('');
+      } else {
+        koSelector.classList.add('hidden');
+        koSelector.classList.remove('grid');
+      }
+
+      document.getElementById('ce-home-label').textContent = m.home;
+      document.getElementById('ce-away-label').textContent = m.away;
+      document.getElementById('ce-score-home').value = m.scoreHome;
+      document.getElementById('ce-score-away').value = m.scoreAway;
+      document.getElementById('ce-date').value = m.date;
+      document.getElementById('ce-time').value = m.time;
+      document.getElementById('ce-venue').value = m.venue;
+      document.getElementById('ce-status').value = m.status;
+
+      renderCustomEditIncidents(m);
+      document.getElementById('custom-edit-modal').classList.remove('hidden');
+    }
+
+    function syncCustomEditTeamLabels() {
+      document.getElementById('ce-home-label').textContent = document.getElementById('ce-home-team').value;
+      document.getElementById('ce-away-label').textContent = document.getElementById('ce-away-team').value;
+    }
+
+    function closeCustomEditModal() {
+      document.getElementById('custom-edit-modal').classList.add('hidden');
+    }
+
+    function renderCustomEditIncidents(m) {
+      const teamSel = document.getElementById('ce-inc-team');
+      const teamOptions = [];
+      if (m.home && !m.home.startsWith('TBD')) teamOptions.push(m.home);
+      if (m.away && !m.away.startsWith('TBD')) teamOptions.push(m.away);
+      if (teamOptions.length === 0) appState.teams.filter((t) => t.name).forEach((t) => teamOptions.push(t.name));
+      teamSel.innerHTML = teamOptions.map((name) => `<option value="${name}">${name}</option>`).join('');
+
+      const listEl = document.getElementById('ce-incidents-list');
+      const matchIncs = appState.incidents.filter((i) => i.matchId === m.id).sort((a, b) => a.minute - b.minute);
+
+      if (matchIncs.length === 0) {
+        listEl.innerHTML = `<p class="text-[11px] text-slate-400 text-center py-4 bg-navy-900/50 rounded-xl">Belum ada kartu atau pelanggaran di pertandingan ini.</p>`;
+      } else {
+        listEl.innerHTML = matchIncs.map((inc) => {
+          const icon = inc.type === 'Kartu Kuning' ? '🟨' : inc.type === 'Kartu Merah' ? '🟥' : '⚠️';
+          return `
+            <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-navy-900 border border-slate-700/60 text-xs">
+              <div class="min-w-0">
+                <p class="font-bold text-white truncate">${icon} ${inc.player} (#${inc.number}) • <span class="text-emerald-400">${inc.team}</span></p>
+                <p class="text-[11px] text-slate-400 truncate">Menit ${inc.minute}' — ${inc.note}</p>
+              </div>
+              <button type="button" onclick="handleDeleteIncidentInModal('${inc.id}')" class="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 text-[10px] font-bold shrink-0">Hapus</button>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    async function handleSaveCustomMatch(e) {
+      e.preventDefault();
+      const matchId = document.getElementById('ce-match-id').value;
+      const m = appState.matches.find((item) => item.id === matchId);
+      if (!m) return;
+
+      if (['Semifinal', 'Juara 3', 'Final'].includes(m.phase)) {
+        m.home = document.getElementById('ce-home-team').value;
+        m.away = document.getElementById('ce-away-team').value;
+      }
+
+      m.scoreHome = parseInt(document.getElementById('ce-score-home').value, 10) || 0;
+      m.scoreAway = parseInt(document.getElementById('ce-score-away').value, 10) || 0;
+      m.date = document.getElementById('ce-date').value.trim();
+      m.time = document.getElementById('ce-time').value.trim();
+      m.venue = document.getElementById('ce-venue').value.trim();
+      m.status = document.getElementById('ce-status').value;
+
+      saveLocalFallback();
+
+      if (supabaseClient) {
+        const btn = document.getElementById('btn-ce-save-match');
+        btn.disabled = true;
+        btn.textContent = 'Menyimpan...';
+        try {
+          const { error } = await supabaseClient.from('kbi_matches').upsert({
+            id: m.id,
+            phase: m.phase,
+            match_date: m.date,
+            match_time: m.time,
+            venue: m.venue,
+            home_team: m.home,
+            away_team: m.away,
+            score_home: m.scoreHome,
+            score_away: m.scoreAway,
+            status: m.status
+          });
+          if (error) throw error;
+          showToast(`Pertandingan ${m.id} disimpan ke Supabase!`, 'success');
+        } catch (err) {
+          showToast('Gagal menyimpan ke Supabase: ' + err.message, 'error');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-floppy-disk mr-1.5"></i> Simpan Jadwal & Skor Pertandingan';
+        }
+      } else {
+        showToast(`Pertandingan ${m.id} (${m.date} ${m.time}) berhasil diperbarui!`, 'success');
+      }
+
+      renderEverything();
+      closeCustomEditModal();
+    }
+
+    async function handleAddIncidentInModal(e) {
+      e.preventDefault();
+      const matchId = document.getElementById('ce-match-id').value;
+      const m = appState.matches.find((item) => item.id === matchId);
+      if (!m) return;
+
+      const newInc = {
+        id: 'INC' + Date.now().toString().slice(-6),
+        matchId: matchId,
+        team: document.getElementById('ce-inc-team').value,
+        player: document.getElementById('ce-inc-player').value.trim(),
+        number: parseInt(document.getElementById('ce-inc-number').value, 10) || 1,
+        type: document.getElementById('ce-inc-type').value,
+        minute: parseInt(document.getElementById('ce-inc-minute').value, 10) || 1,
+        note: document.getElementById('ce-inc-note').value.trim()
+      };
+
+      if (supabaseClient) {
+        const btn = document.getElementById('btn-ce-add-inc');
+        btn.disabled = true;
+        try {
+          const { error } = await supabaseClient.from('kbi_incidents').insert({
+            id: newInc.id,
+            match_id: newInc.matchId,
+            team: newInc.team,
+            player: newInc.player,
+            jersey_number: newInc.number,
+            incident_type: newInc.type,
+            minute: newInc.minute,
+            note: newInc.note
+          });
+          if (error) throw error;
+          showToast('Insiden disimpan ke Supabase!', 'success');
+        } catch (err) {
+          btn.disabled = false;
+          showToast('Gagal menyimpan insiden: ' + err.message, 'error');
+          return;
+        }
+        btn.disabled = false;
+      } else {
+        showToast(`${newInc.type} untuk ${newInc.player} tercatat!`, 'success');
+      }
+
+      appState.incidents.push(newInc);
+      saveLocalFallback();
+      renderCustomEditIncidents(m);
+      renderEverything();
+      document.getElementById('ce-inc-player').value = '';
+      document.getElementById('ce-inc-note').value = '';
+    }
+
+    async function handleDeleteIncidentInModal(incId) {
+      const matchId = document.getElementById('ce-match-id').value;
+      const m = appState.matches.find((item) => item.id === matchId);
+
+      if (supabaseClient) {
+        const { error } = await supabaseClient.from('kbi_incidents').delete().eq('id', incId);
+        if (error) {
+          showToast('Gagal menghapus di Supabase: ' + error.message, 'error');
+          return;
+        }
+      }
+
+      appState.incidents = appState.incidents.filter((i) => i.id !== incId);
+      saveLocalFallback();
+      if (m) renderCustomEditIncidents(m);
+      renderEverything();
+      showToast('Catatan insiden dihapus.', 'info');
+    }
+
+    // =========================================================================
+    // 13. TOAST NOTIFICATION
+    // =========================================================================
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+
+      const styles = {
+        success: 'bg-emerald-950/95 border-emerald-500 text-emerald-200',
+        error: 'bg-rose-950/95 border-rose-500 text-rose-200',
+        warning: 'bg-amber-950/95 border-amber-500 text-amber-200',
+        info: 'bg-navy-800/95 border-slate-600 text-slate-100'
+      };
+
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto px-4 py-3 rounded-2xl border shadow-2xl text-xs font-semibold max-w-xs transition-all duration-300 ${styles[type] || styles.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(-8px)';
+        setTimeout(() => toast.remove(), 300);
+      }, 3200);
+    }
+  </script>
+
+</body></html>
