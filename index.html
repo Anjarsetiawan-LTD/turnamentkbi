@@ -386,7 +386,7 @@
             </div>
             <div>
               <h2 class="text-base font-bold text-white">Panel Panitia — <span id="admin-user-label" class="text-emerald-400">Admin</span></h2>
-              <p class="text-xs text-slate-400">Kelola koneksi Supabase, edit/kocok grup, jadwal manual, dan kartu pelanggaran.</p>
+              <p class="text-xs text-slate-400">Kelola koneksi Supabase, edit/kocok grup, edit lawan & skor, serta kartu pelanggaran.</p>
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-2">
@@ -408,7 +408,7 @@
             <i class="fa-solid fa-shuffle mr-1.5"></i> 1. Tim, Edit Grup & Undian
           </button>
           <button onclick="switchAdminSubTab('manual')" data-admintab="manual" class="admin-sub-btn px-4 py-2 rounded-xl text-xs font-bold bg-navy-800 text-slate-300 hover:bg-slate-700 whitespace-nowrap transition">
-            <i class="fa-solid fa-pen-to-square mr-1.5"></i> 2. Edit Manual Pertandingan & Kartu
+            <i class="fa-solid fa-pen-to-square mr-1.5"></i> 2. Edit Lawan, Skor & Kartu
           </button>
           <button onclick="switchAdminSubTab('supabase')" data-admintab="supabase" class="admin-sub-btn px-4 py-2 rounded-xl text-xs font-bold bg-navy-800 text-slate-300 hover:bg-slate-700 whitespace-nowrap transition">
             <i class="fa-solid fa-database mr-1.5"></i> 3. Koneksi Supabase & SQL Schema
@@ -460,11 +460,11 @@
           </div>
         </div>
 
-        <!-- SUB-TAB 2: EDIT MANUAL PERTANDINGAN -->
+        <!-- SUB-TAB 2: EDIT MANUAL PERTANDINGAN & LAWAN -->
         <div id="admin-sub-manual" class="admin-sub-content hidden bg-navy-800/90 border border-slate-700/60 rounded-2xl p-5 sm:p-6 space-y-4">
           <div>
-            <h3 class="text-lg font-extrabold text-white">Edit Manual per Pertandingan (Custom Edit)</h3>
-            <p class="text-xs text-slate-400">Atur tanggal, jam kick-off, lapangan, status laga, skor, serta kartu kuning/merah & pelanggaran.</p>
+            <h3 class="text-lg font-extrabold text-white">Edit Lawan, Jadwal, Skor & Kartu per Pertandingan</h3>
+            <p class="text-xs text-slate-400">Klik <strong class="text-amber-400">Edit Manual</strong> pada laga mana pun untuk mengganti Tim Home / Tim Away, tanggal, jam, lapangan, skor, atau kartu.</p>
           </div>
           <div id="admin-matches-grid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
         </div>
@@ -577,7 +577,7 @@
 
         <div id="modal-admin-edit-bar" class="hidden">
           <button id="btn-open-custom-edit-from-detail" class="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-navy-950 font-extrabold text-xs shadow-lg shadow-amber-500/20 flex items-center justify-center gap-2 transition">
-            <i class="fa-solid fa-pen-to-square"></i> Edit Manual Jadwal, Skor & Kartu Laga Ini
+            <i class="fa-solid fa-pen-to-square"></i> Edit Manual Lawan, Jadwal, Skor & Kartu
           </button>
         </div>
 
@@ -611,14 +611,15 @@
         <form onsubmit="handleSaveCustomMatch(event)" class="space-y-4">
           <input type="hidden" id="ce-match-id" />
 
-          <div id="ce-knockout-selector" class="hidden grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-navy-900/90 border border-purple-500/30">
+          <!-- Pemilih Tim Home & Away untuk Semua Pertandingan -->
+          <div id="ce-knockout-selector" class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-navy-900/90 border border-slate-700/80">
             <div>
-              <label class="block text-[11px] font-bold text-purple-300 mb-1">Tim Home (Fase Gugur)</label>
-              <select id="ce-home-team" onchange="syncCustomEditTeamLabels()" class="w-full px-3 py-2 rounded-xl bg-navy-800 border border-slate-700 text-xs text-white"></select>
+              <label class="block text-[11px] font-bold text-emerald-400 mb-1">Tim Home (Lawan 1)</label>
+              <select id="ce-home-team" onchange="syncCustomEditTeamLabels()" class="w-full px-3 py-2 rounded-xl bg-navy-800 border border-slate-700 text-xs font-semibold text-white focus:outline-none focus:border-emerald-500"></select>
             </div>
             <div>
-              <label class="block text-[11px] font-bold text-purple-300 mb-1">Tim Away (Fase Gugur)</label>
-              <select id="ce-away-team" onchange="syncCustomEditTeamLabels()" class="w-full px-3 py-2 rounded-xl bg-navy-800 border border-slate-700 text-xs text-white"></select>
+              <label class="block text-[11px] font-bold text-amber-400 mb-1">Tim Away (Lawan 2)</label>
+              <select id="ce-away-team" onchange="syncCustomEditTeamLabels()" class="w-full px-3 py-2 rounded-xl bg-navy-800 border border-slate-700 text-xs font-semibold text-white focus:outline-none focus:border-amber-500"></select>
             </div>
           </div>
 
@@ -657,7 +658,7 @@
           </div>
 
           <button type="submit" id="btn-ce-save-match" class="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-navy-950 font-extrabold text-xs shadow-lg shadow-emerald-500/20 transition">
-            <i class="fa-solid fa-floppy-disk mr-1.5"></i> Simpan Jadwal & Skor Pertandingan
+            <i class="fa-solid fa-floppy-disk mr-1.5"></i> Simpan Lawan, Jadwal & Skor Pertandingan
           </button>
         </form>
 
@@ -2078,7 +2079,7 @@ create policy "allow_all_kbi_incidents" on public.kbi_incidents for all using (t
     }
 
     // =========================================================================
-    // 12. MODAL EDIT MANUAL PER PERTANDINGAN
+    // 12. MODAL EDIT MANUAL PER PERTANDINGAN (TERMASUK GANTI LAWAN)
     // =========================================================================
     function openCustomEditModal(matchId) {
       if (!appState.isAdminLoggedIn) {
@@ -2094,17 +2095,20 @@ create policy "allow_all_kbi_incidents" on public.kbi_incidents for all using (t
       document.getElementById('ce-match-id-label').textContent = m.id;
       document.getElementById('ce-match-phase-label').textContent = `${m.phase} • KBI CUP 2026`;
 
-      const isKnockout = ['Semifinal', 'Juara 3', 'Final'].includes(m.phase);
-      const koSelector = document.getElementById('ce-knockout-selector');
-      if (isKnockout) {
-        koSelector.classList.remove('hidden');
-        koSelector.classList.add('grid');
-        const namedTeams = appState.teams.filter((t) => t.name && t.name.trim() !== '');
-        document.getElementById('ce-home-team').innerHTML = `<option value="${m.home}">${m.home}</option>` + namedTeams.map((t) => `<option value="${t.name}">${t.name}</option>`).join('');
-        document.getElementById('ce-away-team').innerHTML = `<option value="${m.away}">${m.away}</option>` + namedTeams.map((t) => `<option value="${t.name}">${t.name}</option>`).join('');
-      } else {
-        koSelector.classList.add('hidden');
-        koSelector.classList.remove('grid');
+      const teamSelector = document.getElementById('ce-knockout-selector');
+      const namedTeams = appState.teams.filter((t) => t.name && t.name.trim() !== '');
+      const optionNames = Array.from(new Set([m.home, m.away, ...namedTeams.map((t) => t.name)].filter(Boolean)));
+      const optionsHtml = optionNames.map((name) => `<option value="${name}">${name}</option>`).join('');
+
+      if (teamSelector) {
+        teamSelector.classList.remove('hidden');
+        teamSelector.classList.add('grid');
+        const homeSel = document.getElementById('ce-home-team');
+        const awaySel = document.getElementById('ce-away-team');
+        homeSel.innerHTML = optionsHtml;
+        awaySel.innerHTML = optionsHtml;
+        homeSel.value = m.home;
+        awaySel.value = m.away;
       }
 
       document.getElementById('ce-home-label').textContent = m.home;
@@ -2121,8 +2125,18 @@ create policy "allow_all_kbi_incidents" on public.kbi_incidents for all using (t
     }
 
     function syncCustomEditTeamLabels() {
-      document.getElementById('ce-home-label').textContent = document.getElementById('ce-home-team').value;
-      document.getElementById('ce-away-label').textContent = document.getElementById('ce-away-team').value;
+      const newHome = document.getElementById('ce-home-team').value;
+      const newAway = document.getElementById('ce-away-team').value;
+      document.getElementById('ce-home-label').textContent = newHome;
+      document.getElementById('ce-away-label').textContent = newAway;
+
+      const teamSel = document.getElementById('ce-inc-team');
+      if (teamSel) {
+        const activeTeams = Array.from(new Set([newHome, newAway].filter((n) => n && !n.startsWith('TBD'))));
+        if (activeTeams.length > 0) {
+          teamSel.innerHTML = activeTeams.map((name) => `<option value="${name}">${name}</option>`).join('');
+        }
+      }
     }
 
     function closeCustomEditModal() {
@@ -2164,11 +2178,18 @@ create policy "allow_all_kbi_incidents" on public.kbi_incidents for all using (t
       const m = appState.matches.find((item) => item.id === matchId);
       if (!m) return;
 
-      if (['Semifinal', 'Juara 3', 'Final'].includes(m.phase)) {
-        m.home = document.getElementById('ce-home-team').value;
-        m.away = document.getElementById('ce-away-team').value;
+      const homeSel = document.getElementById('ce-home-team');
+      const awaySel = document.getElementById('ce-away-team');
+      const nextHome = homeSel ? homeSel.value.trim() : m.home;
+      const nextAway = awaySel ? awaySel.value.trim() : m.away;
+
+      if (nextHome && nextAway && nextHome === nextAway) {
+        showToast('Tim Home dan Tim Away tidak boleh sama.', 'warning');
+        return;
       }
 
+      m.home = nextHome || m.home;
+      m.away = nextAway || m.away;
       m.scoreHome = parseInt(document.getElementById('ce-score-home').value, 10) || 0;
       m.scoreAway = parseInt(document.getElementById('ce-score-away').value, 10) || 0;
       m.date = document.getElementById('ce-date').value.trim();
@@ -2196,15 +2217,15 @@ create policy "allow_all_kbi_incidents" on public.kbi_incidents for all using (t
             status: m.status
           });
           if (error) throw error;
-          showToast(`Pertandingan ${m.id} disimpan ke Supabase!`, 'success');
+          showToast(`Pertandingan ${m.id} (${m.home} vs ${m.away}) disimpan ke Supabase!`, 'success');
         } catch (err) {
           showToast('Gagal menyimpan ke Supabase: ' + err.message, 'error');
         } finally {
           btn.disabled = false;
-          btn.innerHTML = '<i class="fa-solid fa-floppy-disk mr-1.5"></i> Simpan Jadwal & Skor Pertandingan';
+          btn.innerHTML = '<i class="fa-solid fa-floppy-disk mr-1.5"></i> Simpan Lawan, Jadwal & Skor Pertandingan';
         }
       } else {
-        showToast(`Pertandingan ${m.id} (${m.date} ${m.time}) berhasil diperbarui!`, 'success');
+        showToast(`Pertandingan ${m.id} (${m.home} vs ${m.away}) berhasil diperbarui!`, 'success');
       }
 
       renderEverything();
