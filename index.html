@@ -61,7 +61,7 @@
         name: "KBI CUP 2026",
         short_name: "KBI CUP",
         description: "Aplikasi Turnamen KBI CUP 2026 (Vercel + Supabase)",
-        start_url: "/",
+        start_url: "./",
         display: "standalone",
         background_color: "#0F172A",
         theme_color: "#0F172A",
@@ -713,9 +713,270 @@
   <div id="toast-container" class="fixed top-20 right-4 z-50 space-y-2 pointer-events-none"></div>
 
   <!-- =================================================================== -->
-  <!-- APPLICATION JAVASCRIPT (VERCEL + SUPABASE) -->
+  <!-- APPLICATION JAVASCRIPT (GITHUB + VERCEL + SUPABASE) -->
   <!-- =================================================================== -->
   <script>
+    // =========================================================================
+    // 1. CONSTANTS, SQL SCHEMA & STATE
+    // =========================================================================
+    const TEAM_COLORS = [
+      '#10B981', '#F59E0B', '#3B82F6', '#EF4444',
+      '#8B5CF6', '#EC4899', '#14B8A6', '#F97316'
+    ];
+
+    const SUPABASE_SCHEMA_SQL = `
+create table if not exists public.kbi_users (
+  id text primary key,
+  username text unique not null,
+  password text not null,
+  nama_lengkap text,
+  role text default 'Admin'
+);
+
+create table if not exists public.kbi_teams (
+  id text primary key,
+  name text not null default '',
+  group_name text not null default 'Belum Diundi',
+  color text default '#10B981',
+  sort_order int default 1
+);
+
+create table if not exists public.kbi_matches (
+  id text primary key,
+  phase text not null,
+  match_date text not null,
+  match_time text not null,
+  venue text not null,
+  home_team text not null,
+  away_team text not null,
+  score_home int not null default 0,
+  score_away int not null default 0,
+  status text not null default 'Scheduled'
+);
+
+create table if not exists public.kbi_incidents (
+  id text primary key,
+  match_id text not null,
+  team text not null,
+  player text not null,
+  jersey_number int not null default 1,
+  incident_type text not null,
+  minute int not null default 1,
+  note text default ''
+);
+`.trim();
+
+    const LOCAL_STORAGE_KEY = 'kbi_cup_2026_state_v1';
+
+    let supabaseClient = null;
+    let secretTapCount = 0;
+    let secretTapTimer = null;
+
+    const appState = {
+      currentTab: 'matches',
+      currentAdminSubTab: 'drawing',
+      currentFilter: 'ALL',
+      isAdminLoggedIn: false,
+      adminUser: null,
+      adminRole: null,
+      teams: [],
+      matches: [],
+      incidents: []
+    };
+
+    function createEmptyTeams() {
+      return Array.from({ length: 8 }, (_, idx) => ({
+        id: `T0${idx + 1}`,
+        name: '',
+        group: 'Belum Diundi',
+        color: TEAM_COLORS[idx % TEAM_COLORS.length]
+      }));
+    }
+
+    function resetToDefaultInMemory() {
+      appState.teams = createEmptyTeams();
+      appState.matches = [];
+      appState.incidents = [];
+    }
+
+    // =========================================================================
+    // 2. LOCAL STORAGE & SUPABASE SYNC
+    // =========================================================================
+    function saveLocalFallback() {
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify({
+          teams: appState.teams,
+          matches: appState.matches,
+          incidents: appState.incidents
+        }));
+      } catch (err) {
+        console.warn('Gagal menyimpan ke localStorage:', err);
+      }
+    }
+
+    function loadFromLocalFallback() {
+      try {
+        const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+        if (!raw) {
+          resetToDefaultInMemory();
+          return;
+        }
+        const parsed = JSON.parse(raw);
+        appState.teams = Array.isArray(parsed.teams) && parsed.teams.length === 8
+          ? parsed.teams
+          : createEmptyTeams();
+        appState.matches = Array.isArray(parsed.matches) ? parsed.matches : [];
+        appState.incidents = Array.isArray(parsed.incidents) ? parsed.incidents : [];
+      } catch (err) {
+        resetToDefaultInMemory();
+      }
+    }
+
+    function updateDbStatusBadge(mode) {
+      const badge = document.getElementById('db-status-badge');
+      if (!badge) return;
+      if (mode === 'online') {
+        badge.textContent = 'SUPABASE';
+        badge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40';
+      } else if (mode === 'error') {
+        badge.textContent = 'OFFLINE';
+        badge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-400 border border-rose-500/40';
+      } else {
+        badge.textContent = 'LOCAL';
+        badge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700';
+      }
+    }
+
+    function initSupabaseClient() {
+      const url = (localStorage.getItem('kbi_sb_url') || '').trim();
+      const key = (localStorage.getItem('kbi_sb_key') || '').trim();
+
+      const urlInput = document.getElementById('cfg-sb-url');
+      const keyInput = document.getElementById('cfg-sb-key');
+      if (urlInput) urlInput.value = url;
+      if (keyInput) keyInput.value = key;
+
+      if (!url || !key || !window.supabase) {
+        supabaseClient = null;
+        updateDbStatusBadge('local');
+        return false;
+      }
+
+      supabaseClient = window.supabase.createClient(url, key);
+      updateDbStatusBadge('online');
+      return true;
+    }
+
+    async function fetchFromSupabase() {
+      if (!supabaseClient) {
+        loadFromLocalFallback();
+        renderEverything();
+        return;
+      }
+
+      try {
+        const [teamsRes, matchesRes, incRes] = await Promise.all([
+          supabaseClient.from('kbi_teams').select('*').order('sort_order', { ascending: true }),
+          supabaseClient.from('kbi_matches').select('*').order('id', { ascending: true }),
+          supabaseClient.from('kbi_incidents').select('*')
+        ]);
+
+        if (teamsRes.error) throw teamsRes.error;
+        if (matchesRes.error) throw matchesRes.error;
+        if (incRes.error) throw incRes.error;
+
+        if (teamsRes.data && teamsRes.data.length > 0) {
+          const mapped = teamsRes.data.map((r, idx) => ({
+            id: r.id,
+            name: r.name || '',
+            group: r.group_name || 'Belum Diundi',
+            color: r.color || TEAM_COLORS[idx % TEAM_COLORS.length]
+          }));
+          while (mapped.length < 8) {
+            const idx = mapped.length;
+            mapped.push({ id: `T0${idx + 1}`, name: '', group: 'Belum Diundi', color: TEAM_COLORS[idx % TEAM_COLORS.length] });
+          }
+          appState.teams = mapped.slice(0, 8);
+        } else {
+          appState.teams = createEmptyTeams();
+        }
+
+        appState.matches = (matchesRes.data || []).map((m) => ({
+          id: m.id,
+          phase: m.phase,
+          date: m.match_date,
+          time: m.match_time,
+          venue: m.venue,
+          home: m.home_team,
+          away: m.away_team,
+          scoreHome: Number(m.score_home) || 0,
+          scoreAway: Number(m.score_away) || 0,
+          status: m.status || 'Scheduled'
+        }));
+
+        appState.incidents = (incRes.data || []).map((i) => ({
+          id: i.id,
+          matchId: i.match_id,
+          team: i.team,
+          player: i.player,
+          number: Number(i.jersey_number) || 1,
+          type: i.incident_type,
+          minute: Number(i.minute) || 1,
+          note: i.note || ''
+        }));
+
+        saveLocalFallback();
+        updateDbStatusBadge('online');
+        renderEverything();
+      } catch (err) {
+        console.error('Supabase fetch error:', err);
+        updateDbStatusBadge('error');
+        showToast('Gagal ambil data Supabase: ' + (err.message || 'cek tabel/RLS'), 'error');
+        loadFromLocalFallback();
+        renderEverything();
+      }
+    }
+
+    async function refreshAllData() {
+      const icon = document.getElementById('sync-icon');
+      if (icon) icon.classList.add('fa-spin');
+      await fetchFromSupabase();
+      if (icon) setTimeout(() => icon.classList.remove('fa-spin'), 400);
+      showToast('Data turnamen disinkronkan.', 'info');
+    }
+
+    // =========================================================================
+    // 3. SECRET ADMIN ACCESS & BOOTSTRAP
+    // =========================================================================
+    function handleSecretBrandTap() {
+      secretTapCount++;
+      clearTimeout(secretTapTimer);
+      secretTapTimer = setTimeout(() => { secretTapCount = 0; }, 900);
+
+      if (secretTapCount >= 3) {
+        secretTapCount = 0;
+        openSecretAdminLogin();
+      }
+    }
+
+    function openSecretAdminLogin() {
+      switchTab('admin');
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      const sqlBox = document.getElementById('sql-preview-box');
+      if (sqlBox) sqlBox.textContent = SUPABASE_SCHEMA_SQL;
+
+      loadFromLocalFallback();
+      restoreAdminSession();
+      initSupabaseClient();
+      switchTab('matches');
+
+      if (supabaseClient) {
+        await fetchFromSupabase();
+      }
+    });
+
     // =========================================================================
     // 4. SUPABASE CONFIG
     // =========================================================================
@@ -915,7 +1176,7 @@
             </div>
             <div>
               <p class="text-sm font-bold text-white">Belum Ada Jadwal Pertandingan</p>
-              <p class="text-xs text-slate-400 mt-1">Panitia dapat masuk ke Panel Panitia (klik 3x logo KBI CUP 2026) untuk mengisi 8 tim & melakukan pengocokan grup.</p>
+              <p class="text-xs text-slate-400 mt-1">Panitia dapat masuk ke Panel Panitia (klik 3x logo KBI CUP 2026 atau ikon gembok di bawah) untuk mengisi 8 tim & melakukan pengocokan grup.</p>
             </div>
           </div>
         `;
