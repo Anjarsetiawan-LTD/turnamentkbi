@@ -386,14 +386,17 @@
             </div>
             <div>
               <h2 class="text-base font-bold text-white">Panel Panitia — <span id="admin-user-label" class="text-emerald-400">Admin</span></h2>
-              <p class="text-xs text-slate-400">Kelola koneksi Supabase, undian grup, jadwal manual, dan kartu pelanggaran.</p>
+              <p class="text-xs text-slate-400">Kelola koneksi Supabase, edit/kocok grup, jadwal manual, dan kartu pelanggaran.</p>
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <button onclick="resetTournamentData()" class="px-3.5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-xs font-semibold text-white transition">
+            <button type="button" onclick="clearLocalTournamentCache()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-amber-300 transition">
+              <i class="fa-solid fa-broom mr-1"></i> Hapus Cache Lokal
+            </button>
+            <button type="button" onclick="resetTournamentData()" class="px-3.5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-xs font-semibold text-white transition">
               <i class="fa-solid fa-rotate-left mr-1"></i> Reset Turnamen
             </button>
-            <button onclick="handleAdminLogout()" class="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border border-rose-500/30 text-xs font-semibold transition">
+            <button type="button" onclick="handleAdminLogout()" class="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 border border-rose-500/30 text-xs font-semibold transition">
               <i class="fa-solid fa-right-from-bracket mr-1"></i> Keluar
             </button>
           </div>
@@ -402,7 +405,7 @@
         <!-- Admin Sub-Tabs -->
         <div class="flex items-center gap-2 overflow-x-auto pb-1">
           <button onclick="switchAdminSubTab('drawing')" data-admintab="drawing" class="admin-sub-btn px-4 py-2 rounded-xl text-xs font-bold bg-amber-500 text-navy-950 whitespace-nowrap transition">
-            <i class="fa-solid fa-shuffle mr-1.5"></i> 1. Pengocokan Tim (Drawing Grup)
+            <i class="fa-solid fa-shuffle mr-1.5"></i> 1. Tim, Edit Grup & Undian
           </button>
           <button onclick="switchAdminSubTab('manual')" data-admintab="manual" class="admin-sub-btn px-4 py-2 rounded-xl text-xs font-bold bg-navy-800 text-slate-300 hover:bg-slate-700 whitespace-nowrap transition">
             <i class="fa-solid fa-pen-to-square mr-1.5"></i> 2. Edit Manual Pertandingan & Kartu
@@ -412,18 +415,21 @@
           </button>
         </div>
 
-        <!-- SUB-TAB 1: PENGOCOKAN TIM -->
+        <!-- SUB-TAB 1: PENGOCOKAN & EDIT GRUP TIM -->
         <div id="admin-sub-drawing" class="admin-sub-content bg-navy-800/90 border border-slate-700/60 rounded-2xl p-5 sm:p-6 space-y-6">
-          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-700/60 pb-5">
+          <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-slate-700/60 pb-5">
             <div>
-              <h3 class="text-lg font-extrabold text-white">Pengocokan 8 Tim ke Grup A & Grup B</h3>
-              <p class="text-xs text-slate-400 mt-0.5">Isi nama 8 tim peserta, lalu tekan <strong class="text-amber-400">Mulai Pengocokan Grup</strong> untuk membagi 2 grup & membuat 12 jadwal setengah kompetisi.</p>
+              <h3 class="text-lg font-extrabold text-white">Pengaturan Tim, Edit Grup & Pengocokan</h3>
+              <p class="text-xs text-slate-400 mt-0.5">Ubah nama tim dan pilih grup (<strong class="text-emerald-400">Grup A</strong> / <strong class="text-amber-400">Grup B</strong> / <strong class="text-slate-300">Belum Diundi</strong>) secara manual, atau klik <strong class="text-amber-400">Mulai Pengocokan Grup</strong>.</p>
             </div>
-            <div class="flex flex-wrap items-center gap-2.5 shrink-0">
-              <button onclick="saveTeamNamesOnly()" class="px-4 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold transition">
-                Simpan Nama Tim
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <button type="button" onclick="saveGroupAssignmentsOnly()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition">
+                Simpan Nama & Grup
               </button>
-              <button id="btn-start-drawing" onclick="startTeamDrawing()" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-navy-950 text-xs font-extrabold shadow-lg shadow-amber-500/25 flex items-center gap-2 transition">
+              <button type="button" onclick="generateMatchesFromCurrentGroups()" class="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-navy-950 text-xs font-extrabold transition">
+                Buat Jadwal dari Grup
+              </button>
+              <button type="button" id="btn-start-drawing" onclick="startTeamDrawing()" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-navy-950 text-xs font-extrabold shadow-lg shadow-amber-500/25 flex items-center gap-2 transition">
                 <i class="fa-solid fa-dice"></i>
                 Mulai Pengocokan Grup
               </button>
@@ -431,7 +437,7 @@
           </div>
 
           <div>
-            <label class="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-3">Input Nama 8 Tim Peserta KBI CUP 2026</label>
+            <label class="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-3">Input Nama & Grup 8 Tim Peserta KBI CUP 2026</label>
             <div id="team-inputs-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
           </div>
 
@@ -468,7 +474,7 @@
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-700/60 pb-4">
             <div>
               <h3 class="text-lg font-extrabold text-white">Konfigurasi Database Supabase</h3>
-              <p class="text-xs text-slate-400 mt-0.5">Nilai bawaan sudah terpasang di kode bila diisi, atau timpa URL/Key untuk perangkat ini.</p>
+              <p class="text-xs text-slate-400 mt-0.5">Project URL dan key bawaan sudah terpasang di kode agar otomatis tersambung di semua perangkat.</p>
             </div>
           </div>
 
@@ -478,15 +484,15 @@
               <input type="url" id="cfg-sb-url" placeholder="https://xxxxxxxxxxxx.supabase.co" class="w-full px-3.5 py-2.5 rounded-xl bg-navy-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500" />
             </div>
             <div>
-              <label class="block text-xs font-semibold text-slate-300 mb-1.5">Supabase Anon Public Key</label>
-              <input type="text" id="cfg-sb-key" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..." class="w-full px-3.5 py-2.5 rounded-xl bg-navy-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500" />
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">Supabase Publishable / Anon Key</label>
+              <input type="text" id="cfg-sb-key" placeholder="sb_publishable_... atau eyJhbGciOi..." class="w-full px-3.5 py-2.5 rounded-xl bg-navy-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-emerald-500" />
             </div>
             <div class="md:col-span-2 flex flex-wrap items-center gap-2.5">
               <button type="submit" class="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-navy-950 font-extrabold text-xs transition">
                 Hubungkan & Simpan Konfigurasi Supabase
               </button>
               <button type="button" onclick="disconnectSupabaseConfig()" class="px-4 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-semibold text-xs transition">
-                Putuskan Override Lokal
+                Reset ke Konfigurasi Bawaan
               </button>
             </div>
           </form>
@@ -714,10 +720,10 @@
 
   <script>
     // =========================================================================
-    // 1. KONFIGURASI BAWAAN SUPABASE (ISI INI AGAR SEMUA DEVICE OTOMATIS KONEK)
+    // 1. KONFIGURASI BAWAAN SUPABASE
     // =========================================================================
-    const DEFAULT_SUPABASE_URL = 'https://elufgkzecarmlfivmohn.supabase.co'; // contoh: 'https://abcdefg.supabase.co'
-    const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_T-SUXQyTKT9R6ULal8IBhA_0biJ-7Nq'; // contoh: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...'
+    const DEFAULT_SUPABASE_URL = 'https://elufgkzecarmlfivmohn.supabase.co';
+    const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_T-SUXQyTKT9R6ULal8IBhA_0biJ-7Nq';
 
     const TEAM_COLORS = [
       '#10B981', '#F59E0B', '#3B82F6', '#EF4444',
@@ -765,7 +771,6 @@ create table if not exists public.kbi_incidents (
   note text default ''
 );
 
--- Aktifkan akses penuh untuk anon key (sesuaikan jika memakai auth khusus)
 alter table public.kbi_users enable row level security;
 alter table public.kbi_teams enable row level security;
 alter table public.kbi_matches enable row level security;
@@ -850,6 +855,16 @@ create policy "allow_all_kbi_incidents" on public.kbi_incidents for all using (t
       }
     }
 
+    function clearLocalTournamentCache() {
+      localStorage.removeItem(LOCAL_STORAGE_KEY);
+      resetToDefaultInMemory();
+      renderEverything();
+      if (supabaseClient) {
+        fetchFromSupabase();
+      }
+      showToast('Cache data turnamen di perangkat ini sudah dibersihkan.', 'info');
+    }
+
     function updateDbStatusBadge(mode) {
       const badge = document.getElementById('db-status-badge');
       if (!badge) return;
@@ -894,85 +909,74 @@ create policy "allow_all_kbi_incidents" on public.kbi_incidents for all using (t
     }
 
     async function fetchFromSupabase() {
-  if (!supabaseClient) {
-    loadFromLocalFallback();
-    renderEverything();
-    return;
-  }
-
-  try {
-    const [teamsRes, matchesRes, incRes] = await Promise.all([
-      supabaseClient.from('kbi_teams').select('*').order('sort_order', { ascending: true }),
-      supabaseClient.from('kbi_matches').select('*').order('id', { ascending: true }),
-      supabaseClient.from('kbi_incidents').select('*')
-    ]);
-
-    if (teamsRes.error) throw teamsRes.error;
-    if (matchesRes.error) throw matchesRes.error;
-    if (incRes.error) throw incRes.error;
-
-    if (teamsRes.data && teamsRes.data.length > 0) {
-      const mapped = teamsRes.data.map((r, idx) => ({
-        id: r.id,
-        name: r.name || '',
-        group: r.group_name || 'Belum Diundi',
-        color: r.color || TEAM_COLORS[idx % TEAM_COLORS.length]
-      }));
-      while (mapped.length < 8) {
-        const idx = mapped.length;
-        mapped.push({ id: `T0${idx + 1}`, name: '', group: 'Belum Diundi', color: TEAM_COLORS[idx % TEAM_COLORS.length] });
+      if (!supabaseClient) {
+        loadFromLocalFallback();
+        renderEverything();
+        return;
       }
-      appState.teams = mapped.slice(0, 8);
-    } else {
-      appState.teams = createEmptyTeams();
+
+      try {
+        const [teamsRes, matchesRes, incRes] = await Promise.all([
+          supabaseClient.from('kbi_teams').select('*').order('sort_order', { ascending: true }),
+          supabaseClient.from('kbi_matches').select('*').order('id', { ascending: true }),
+          supabaseClient.from('kbi_incidents').select('*')
+        ]);
+
+        if (teamsRes.error) throw teamsRes.error;
+        if (matchesRes.error) throw matchesRes.error;
+        if (incRes.error) throw incRes.error;
+
+        if (teamsRes.data && teamsRes.data.length > 0) {
+          const mapped = teamsRes.data.map((r, idx) => ({
+            id: r.id,
+            name: r.name || '',
+            group: r.group_name || 'Belum Diundi',
+            color: r.color || TEAM_COLORS[idx % TEAM_COLORS.length]
+          }));
+          while (mapped.length < 8) {
+            const idx = mapped.length;
+            mapped.push({ id: `T0${idx + 1}`, name: '', group: 'Belum Diundi', color: TEAM_COLORS[idx % TEAM_COLORS.length] });
+          }
+          appState.teams = mapped.slice(0, 8);
+        } else {
+          appState.teams = createEmptyTeams();
+        }
+
+        appState.matches = (matchesRes.data || []).map((m) => ({
+          id: m.id,
+          phase: m.phase,
+          date: m.match_date,
+          time: m.match_time,
+          venue: m.venue,
+          home: m.home_team,
+          away: m.away_team,
+          scoreHome: Number(m.score_home) || 0,
+          scoreAway: Number(m.score_away) || 0,
+          status: m.status || 'Scheduled'
+        }));
+
+        appState.incidents = (incRes.data || []).map((i) => ({
+          id: i.id,
+          matchId: i.match_id,
+          team: i.team,
+          player: i.player,
+          number: Number(i.jersey_number) || 1,
+          type: i.incident_type,
+          minute: Number(i.minute) || 1,
+          note: i.note || ''
+        }));
+
+        saveLocalFallback();
+        updateDbStatusBadge('online');
+        renderEverything();
+      } catch (err) {
+        console.error('Supabase fetch error:', err);
+        updateDbStatusBadge('error');
+        showToast('Gagal ambil data Supabase: ' + (err.message || 'cek tabel/RLS'), 'error');
+        loadFromLocalFallback();
+        renderEverything();
+      }
     }
-
-    appState.matches = (matchesRes.data || []).map((m) => ({
-      id: m.id,
-      phase: m.phase,
-      date: m.match_date,
-      time: m.match_time,
-      venue: m.venue,
-      home: m.home_team,
-      away: m.away_team,
-      scoreHome: Number(m.score_home) || 0,
-      scoreAway: Number(m.score_away) || 0,
-      status: m.status || 'Scheduled'
-    }));
-
-    appState.incidents = (incRes.data || []).map((i) => ({
-      id: i.id,
-      matchId: i.match_id,
-      team: i.team,
-      player: i.player,
-      number: Number(i.jersey_number) || 1,
-      type: i.incident_type,
-      minute: Number(i.minute) || 1,
-      note: i.note || ''
-    }));
-
-    // Selalu selaraskan localStorage dengan hasil terbaru dari Supabase
-    saveLocalFallback();
-    updateDbStatusBadge('online');
-    renderEverything();
-  } catch (err) {
-    console.error('Supabase fetch error:', err);
-    updateDbStatusBadge('error');
-    showToast('Gagal ambil data Supabase: ' + (err.message || 'cek tabel/RLS'), 'error');
-    loadFromLocalFallback();
-    renderEverything();
-  }
-}
-
-function clearLocalTournamentCache() {
-  localStorage.removeItem(LOCAL_STORAGE_KEY);
-  resetToDefaultInMemory();
-  renderEverything();
-  if (supabaseClient) {
-    fetchFromSupabase();
-  }
-  showToast('Cache data turnamen di perangkat ini sudah dihapus.', 'info');
-}
 
     async function refreshAllData() {
       const icon = document.getElementById('sync-icon');
@@ -1021,8 +1025,8 @@ function clearLocalTournamentCache() {
       e.preventDefault();
       const url = document.getElementById('cfg-sb-url').value.trim();
       const key = document.getElementById('cfg-sb-key').value.trim();
-      if (!url.startsWith('https://') || key.length < 20) {
-        showToast('Masukkan Supabase URL dan Anon Public Key yang valid.', 'warning');
+      if (!url.startsWith('https://') || key.length < 15) {
+        showToast('Masukkan Supabase URL dan Key yang valid.', 'warning');
         return;
       }
       localStorage.setItem('kbi_sb_url', url);
@@ -1038,7 +1042,7 @@ function clearLocalTournamentCache() {
       localStorage.removeItem('kbi_sb_key');
       if (initSupabaseClient()) {
         await fetchFromSupabase();
-        showToast('Override lokal dihapus, kembali ke konfigurasi bawaan.', 'info');
+        showToast('Kembali ke konfigurasi bawaan Supabase.', 'info');
       } else {
         loadFromLocalFallback();
         renderEverything();
@@ -1216,7 +1220,7 @@ function clearLocalTournamentCache() {
             </div>
             <div>
               <p class="text-sm font-bold text-white">Belum Ada Jadwal Pertandingan</p>
-              <p class="text-xs text-slate-400 mt-1">Panitia dapat masuk ke Panel Panitia (klik 3x logo KBI CUP 2026 atau ikon gembok di bawah) untuk mengisi 8 tim & melakukan pengocokan grup.</p>
+              <p class="text-xs text-slate-400 mt-1">Panitia dapat masuk ke Panel Panitia (klik 3x logo KBI CUP 2026 atau ikon gembok di bawah) untuk mengisi 8 tim, mengatur grup, & membuat jadwal.</p>
             </div>
           </div>
         `;
@@ -1376,7 +1380,7 @@ function clearLocalTournamentCache() {
       const rows = calculateStandings(groupLetter);
 
       if (rows.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="11" class="py-8 text-center text-xs text-slate-400">Belum ada tim di Grup ${groupLetter}. Menunggu pengocokan grup oleh panitia.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="11" class="py-8 text-center text-xs text-slate-400">Belum ada tim di Grup ${groupLetter}. Atur grup atau jalankan pengocokan di Panel Panitia.</td></tr>`;
         return;
       }
 
@@ -1762,9 +1766,28 @@ function clearLocalTournamentCache() {
       const inputsGrid = document.getElementById('team-inputs-grid');
       if (inputsGrid) {
         inputsGrid.innerHTML = appState.teams.map((t, idx) => `
-          <div class="bg-navy-900 border border-slate-700/70 rounded-xl p-3 flex items-center gap-2.5">
-            <span class="w-7 h-7 rounded-lg shrink-0 flex items-center justify-center font-black text-xs text-white" style="background-color: ${t.color}">${idx + 1}</span>
-            <input type="text" id="team-name-input-${idx}" value="${t.name || ''}" placeholder="Nama Tim ${idx + 1}..." class="w-full bg-transparent text-xs font-bold text-white placeholder-slate-500 focus:outline-none border-b border-transparent focus:border-emerald-500 py-1" />
+          <div class="bg-navy-900 border border-slate-700/70 rounded-xl p-3 space-y-2.5">
+            <div class="flex items-center gap-2.5">
+              <span class="w-7 h-7 rounded-lg shrink-0 flex items-center justify-center font-black text-xs text-white" style="background-color: ${t.color}">${idx + 1}</span>
+              <input
+                type="text"
+                id="team-name-input-${idx}"
+                value="${t.name || ''}"
+                placeholder="Nama Tim ${idx + 1}..."
+                class="w-full bg-transparent text-xs font-bold text-white placeholder-slate-500 focus:outline-none border-b border-transparent focus:border-emerald-500 py-1"
+              />
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-800">
+              <span class="text-[11px] font-semibold text-slate-400">Grup:</span>
+              <select
+                id="team-group-select-${idx}"
+                class="px-2.5 py-1 rounded-lg bg-navy-800 border border-slate-700 text-xs font-bold text-white focus:outline-none focus:border-emerald-500"
+              >
+                <option value="Belum Diundi" ${t.group === 'Belum Diundi' ? 'selected' : ''}>Belum Diundi</option>
+                <option value="A" ${t.group === 'A' ? 'selected' : ''}>Grup A</option>
+                <option value="B" ${t.group === 'B' ? 'selected' : ''}>Grup B</option>
+              </select>
+            </div>
           </div>
         `).join('');
       }
@@ -1815,8 +1838,10 @@ function clearLocalTournamentCache() {
 
       for (let i = 0; i < 8; i++) {
         const inp = document.getElementById(`team-name-input-${i}`);
+        const grpSel = document.getElementById(`team-group-select-${i}`);
         const oldTeam = appState.teams[i] || { id: `T0${i + 1}`, group: 'Belum Diundi' };
         const rawVal = inp ? inp.value.trim() : '';
+        const selectedGroup = grpSel ? grpSel.value : (oldTeam.group || 'Belum Diundi');
 
         if (requireAllFilled && !rawVal) {
           showToast(`Slot Tim #${i + 1} masih kosong. Lengkapi semua 8 nama tim terlebih dahulu.`, 'warning');
@@ -1834,7 +1859,7 @@ function clearLocalTournamentCache() {
           seenNames.add(lower);
         }
 
-        updated.push({ ...oldTeam, name: rawVal, color: TEAM_COLORS[i % TEAM_COLORS.length] });
+        updated.push({ ...oldTeam, name: rawVal, group: selectedGroup, color: TEAM_COLORS[i % TEAM_COLORS.length] });
       }
       return updated;
     }
@@ -1873,7 +1898,7 @@ function clearLocalTournamentCache() {
       }
     }
 
-    async function saveTeamNamesOnly() {
+    async function saveGroupAssignmentsOnly() {
       const oldNames = appState.teams.map((t) => t.name);
       const updatedTeams = readEditedTeamsFromInputs(false);
       if (!updatedTeams) return;
@@ -1897,12 +1922,46 @@ function clearLocalTournamentCache() {
       if (supabaseClient) {
         try {
           await syncTeamsAndMatchesToSupabase(appState.teams, appState.matches, false);
-          showToast('Nama tim disimpan ke Supabase!', 'success');
+          showToast('Nama tim & grup disimpan ke Supabase!', 'success');
         } catch (err) {
           showToast('Gagal menyimpan ke Supabase: ' + err.message, 'error');
         }
       } else {
-        showToast('Daftar nama tim berhasil disimpan!', 'success');
+        showToast('Daftar nama tim & grup berhasil disimpan!', 'success');
+      }
+      renderEverything();
+    }
+
+    async function generateMatchesFromCurrentGroups() {
+      const updatedTeams = readEditedTeamsFromInputs(false);
+      if (!updatedTeams) return;
+
+      const groupA = updatedTeams.filter((t) => t.group === 'A' && t.name);
+      const groupB = updatedTeams.filter((t) => t.group === 'B' && t.name);
+
+      if (groupA.length !== 4 || groupB.length !== 4) {
+        showToast(
+          `Pastikan masing-masing grup punya 4 tim bernama (saat ini Grup A: ${groupA.length}, Grup B: ${groupB.length}).`,
+          'warning'
+        );
+        return;
+      }
+
+      appState.teams = updatedTeams;
+      const newMatches = generateHalfCompetitionMatches(groupA, groupB);
+      appState.matches = newMatches;
+      appState.incidents = [];
+      saveLocalFallback();
+
+      if (supabaseClient) {
+        try {
+          await syncTeamsAndMatchesToSupabase(appState.teams, appState.matches, true);
+          showToast('Jadwal baru dari susunan grup disimpan ke Supabase!', 'success');
+        } catch (err) {
+          showToast('Gagal menyimpan jadwal ke Supabase: ' + err.message, 'error');
+        }
+      } else {
+        showToast('12 jadwal pertandingan berhasil dibuat dari susunan grup saat ini!', 'success');
       }
       renderEverything();
     }
@@ -1994,7 +2053,7 @@ function clearLocalTournamentCache() {
       if (!grid) return;
 
       if (appState.matches.length === 0) {
-        grid.innerHTML = `<div class="col-span-full text-center py-8 bg-navy-900/60 rounded-2xl border border-slate-700/60 text-xs text-slate-400">Belum ada jadwal pertandingan. Silakan jalankan <strong>Pengocokan Tim</strong> terlebih dahulu.</div>`;
+        grid.innerHTML = `<div class="col-span-full text-center py-8 bg-navy-900/60 rounded-2xl border border-slate-700/60 text-xs text-slate-400">Belum ada jadwal pertandingan. Silakan atur grup atau jalankan <strong>Pengocokan Tim</strong> terlebih dahulu.</div>`;
         return;
       }
 
