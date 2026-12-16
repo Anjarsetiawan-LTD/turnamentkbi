@@ -894,74 +894,85 @@ create policy "allow_all_kbi_incidents" on public.kbi_incidents for all using (t
     }
 
     async function fetchFromSupabase() {
-      if (!supabaseClient) {
-        loadFromLocalFallback();
-        renderEverything();
-        return;
+  if (!supabaseClient) {
+    loadFromLocalFallback();
+    renderEverything();
+    return;
+  }
+
+  try {
+    const [teamsRes, matchesRes, incRes] = await Promise.all([
+      supabaseClient.from('kbi_teams').select('*').order('sort_order', { ascending: true }),
+      supabaseClient.from('kbi_matches').select('*').order('id', { ascending: true }),
+      supabaseClient.from('kbi_incidents').select('*')
+    ]);
+
+    if (teamsRes.error) throw teamsRes.error;
+    if (matchesRes.error) throw matchesRes.error;
+    if (incRes.error) throw incRes.error;
+
+    if (teamsRes.data && teamsRes.data.length > 0) {
+      const mapped = teamsRes.data.map((r, idx) => ({
+        id: r.id,
+        name: r.name || '',
+        group: r.group_name || 'Belum Diundi',
+        color: r.color || TEAM_COLORS[idx % TEAM_COLORS.length]
+      }));
+      while (mapped.length < 8) {
+        const idx = mapped.length;
+        mapped.push({ id: `T0${idx + 1}`, name: '', group: 'Belum Diundi', color: TEAM_COLORS[idx % TEAM_COLORS.length] });
       }
-
-      try {
-        const [teamsRes, matchesRes, incRes] = await Promise.all([
-          supabaseClient.from('kbi_teams').select('*').order('sort_order', { ascending: true }),
-          supabaseClient.from('kbi_matches').select('*').order('id', { ascending: true }),
-          supabaseClient.from('kbi_incidents').select('*')
-        ]);
-
-        if (teamsRes.error) throw teamsRes.error;
-        if (matchesRes.error) throw matchesRes.error;
-        if (incRes.error) throw incRes.error;
-
-        if (teamsRes.data && teamsRes.data.length > 0) {
-          const mapped = teamsRes.data.map((r, idx) => ({
-            id: r.id,
-            name: r.name || '',
-            group: r.group_name || 'Belum Diundi',
-            color: r.color || TEAM_COLORS[idx % TEAM_COLORS.length]
-          }));
-          while (mapped.length < 8) {
-            const idx = mapped.length;
-            mapped.push({ id: `T0${idx + 1}`, name: '', group: 'Belum Diundi', color: TEAM_COLORS[idx % TEAM_COLORS.length] });
-          }
-          appState.teams = mapped.slice(0, 8);
-        } else {
-          appState.teams = createEmptyTeams();
-        }
-
-        appState.matches = (matchesRes.data || []).map((m) => ({
-          id: m.id,
-          phase: m.phase,
-          date: m.match_date,
-          time: m.match_time,
-          venue: m.venue,
-          home: m.home_team,
-          away: m.away_team,
-          scoreHome: Number(m.score_home) || 0,
-          scoreAway: Number(m.score_away) || 0,
-          status: m.status || 'Scheduled'
-        }));
-
-        appState.incidents = (incRes.data || []).map((i) => ({
-          id: i.id,
-          matchId: i.match_id,
-          team: i.team,
-          player: i.player,
-          number: Number(i.jersey_number) || 1,
-          type: i.incident_type,
-          minute: Number(i.minute) || 1,
-          note: i.note || ''
-        }));
-
-        saveLocalFallback();
-        updateDbStatusBadge('online');
-        renderEverything();
-      } catch (err) {
-        console.error('Supabase fetch error:', err);
-        updateDbStatusBadge('error');
-        showToast('Gagal ambil data Supabase: ' + (err.message || 'cek tabel/RLS'), 'error');
-        loadFromLocalFallback();
-        renderEverything();
-      }
+      appState.teams = mapped.slice(0, 8);
+    } else {
+      appState.teams = createEmptyTeams();
     }
+
+    appState.matches = (matchesRes.data || []).map((m) => ({
+      id: m.id,
+      phase: m.phase,
+      date: m.match_date,
+      time: m.match_time,
+      venue: m.venue,
+      home: m.home_team,
+      away: m.away_team,
+      scoreHome: Number(m.score_home) || 0,
+      scoreAway: Number(m.score_away) || 0,
+      status: m.status || 'Scheduled'
+    }));
+
+    appState.incidents = (incRes.data || []).map((i) => ({
+      id: i.id,
+      matchId: i.match_id,
+      team: i.team,
+      player: i.player,
+      number: Number(i.jersey_number) || 1,
+      type: i.incident_type,
+      minute: Number(i.minute) || 1,
+      note: i.note || ''
+    }));
+
+    // Selalu selaraskan localStorage dengan hasil terbaru dari Supabase
+    saveLocalFallback();
+    updateDbStatusBadge('online');
+    renderEverything();
+  } catch (err) {
+    console.error('Supabase fetch error:', err);
+    updateDbStatusBadge('error');
+    showToast('Gagal ambil data Supabase: ' + (err.message || 'cek tabel/RLS'), 'error');
+    loadFromLocalFallback();
+    renderEverything();
+  }
+}
+
+function clearLocalTournamentCache() {
+  localStorage.removeItem(LOCAL_STORAGE_KEY);
+  resetToDefaultInMemory();
+  renderEverything();
+  if (supabaseClient) {
+    fetchFromSupabase();
+  }
+  showToast('Cache data turnamen di perangkat ini sudah dihapus.', 'info');
+}
 
     async function refreshAllData() {
       const icon = document.getElementById('sync-icon');
